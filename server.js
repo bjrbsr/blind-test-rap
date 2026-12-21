@@ -182,6 +182,52 @@ function findClip(track) {
   }, 24 * 7).catch(e => { console.log(e.message); return null; });
 }
 
+/* ---------- Termine les paroles : où couper, et quels mots montrer ---------- */
+const GROQ = process.env.GROQ_KEY || ''; // facultatif : sans clé, la coupure est au hasard et sans mots
+const GROQ_API = process.env.GROQ_API || 'https://api.groq.com/openai/v1';
+let earsPausedUntil = 0;
+const bare = w => String(w || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
+
+// Cherche une phrase de 4 à 9 mots qui commence tôt, après une respiration, et finit sur une autre respiration.
+function choosePhrase(words) {
+  const w = words.map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t && x.b >= x.a);
+  let best = null, top = -Infinity;
+  for (let i = 3; i < w.length; i++) {
+    const before = w[i].a - w[i - 1].b;
+    if (w[i].a < 4.5 || w[i].a > 11) continue;
+    for (let j = i + 3; j < Math.min(i + 9, w.length - 1); j++) {
+      const last = w[j].b - w[i].a, after = w[j + 1].a - w[j].b;
+      if (last < 1 || last > 6 || w[j].b > 24) continue;
+      if (w[i].t.length < 2 || w[j].t.length < 3 || w[i].t === w[j].t) continue;
+      let gap = 0; for (let k = i + 1; k <= j; k++) gap = Math.max(gap, w[k].a - w[k - 1].b);
+      if (gap > 1.5) continue; // trou au milieu : ce n'est pas une phrase
+      const score = Math.min(before, 0.8) * 3 + Math.min(after, 0.8) * 3 - Math.abs(j - i - 5) * 0.12 - (w[i].a - 4.5) * 0.12;
+      if (score > top) { top = score; best = { cut: Math.max(w[i - 1].b, w[i].a - 0.12), first: w[i].t, last: w[j].t, n: j - i + 1 }; }
+    }
+  }
+  return best;
+}
+// Renvoie la phrase, null si on n'entend pas assez de paroles, ou lève une erreur si le service ne répond pas.
+function listen(track, preview, language) {
+  if (Date.now() < earsPausedUntil) return Promise.reject(new Error('Écoute en pause'));
+  return cached('p' + track.id, async () => {
+    const audio = await fetch(preview, { signal: AbortSignal.timeout(6000) });
+    if (!audio.ok) throw new Error('Extrait ' + audio.status);
+    const form = new FormData();
+    form.append('file', new Blob([await audio.arrayBuffer()], { type: 'audio/mpeg' }), 'extrait.mp3');
+    form.append('model', 'whisper-large-v3');
+    form.append('response_format', 'verbose_json');
+    form.append('timestamp_granularities[]', 'word');
+    form.append('temperature', '0');
+    if (language) form.append('language', language);
+    const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
+    if (!r.ok) { if (r.status === 429) earsPausedUntil = Date.now() + 60000; if (r.status === 401) earsPausedUntil = Date.now() + 36e5; throw new Error('Groq ' + r.status); }
+    const p = choosePhrase((await r.json()).words || []); // seuls deux mots et un nombre sont gardés
+    console.log(`Paroles : ${track.artist} - ${track.title} => ${p ? `coupure à ${p.cut.toFixed(1)} s, ${p.n} mots` : 'pas de phrase nette'}`);
+    return p;
+  }, 24 * 7);
+}
+
 /* ---------- Salons ---------- */
 const rooms = new Map();
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -207,7 +253,7 @@ class Room {
       round: r && this.state !== 'lobby' ? {
         n: this.n, total: this.total, ask: r.q.ask, options: r.q.options, gap: r.q.gap, preview: r.preview,
         left: ['play', 'sing', 'check'].includes(this.state) ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, span: r.span || this.settings.seconds * 1000,
-        sing: r.singer ? { by: r.singer, cut: r.cut, title: r.track.title, artist: r.track.names.join(', '), cover: r.track.cover, voters: this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok } : null, locked: r.out.has(p.id),
+        sing: r.singer ? { hint: r.hint && ['sing', 'check', 'reveal'].includes(this.state) ? { first: r.hint.first, last: r.hint.last, n: r.hint.n } : null, by: r.singer, cut: r.cut, title: r.track.title, artist: r.track.names.join(', '), cover: r.track.cover, voters: this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok } : null, locked: r.out.has(p.id),
         need: r.need, got: r.need ? this.got(p.id) : null,
         reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
@@ -226,7 +272,7 @@ class Room {
     const on = this.online();
     if (!on.length) { await wait(1000); return false; }
     this.turn = (this.turn || 0) + 1;
-    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, singer: on[this.turn % on.length].id, cut: 11 + rnd(6), votes: new Map(), q: { ask: '', answer: track.title } };
+    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, singer: on[this.turn % on.length].id, hint: this.phrase, cut: this.phrase ? this.phrase.cut : 6 + rnd(5), votes: new Map(), q: { ask: '', answer: track.title } };
     if (this.settings.clip) findClip(track).then(id => { r.clip = id; });
     await this.phase('prepare', 5000, alive);
     await this.phase('play', r.cut * 1000 + 700, alive);
@@ -276,6 +322,13 @@ class Room {
       const now = await deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
       if (!alive()) return;
       if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
+      this.phrase = null;
+      if (this.settings.game === 'paroles' && GROQ) {
+        const p = await listen(track, now.preview, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr').catch(e => { console.log(e.message); return undefined; });
+        if (!alive()) return;
+        if (p === null) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; } // pas de phrase nette : morceau suivant
+        this.phrase = p || null;
+      }
       this.recent = [...this.recent, track.id].slice(-120);
       this.n++;
       await this.playRound(track, now.preview, pool, !!theme.custom, alive);

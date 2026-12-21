@@ -49,6 +49,7 @@ label{font-weight:700;display:grid;gap:6px}
 /* modes */
 .modes{display:grid;gap:10px}.modes button{text-align:left;display:grid;gap:2px}.modes strong{font-size:17px}.modes span{font-size:14px;font-weight:500;line-height:1.3}
 .need{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}.need li{border:2px dashed;border-radius:99px;padding:5px 14px;font-weight:700}.need .ok{background:var(--ink);color:#fff;border-style:solid;border-color:var(--ink)}.need .ok::before{content:'✓ '}
+.words{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;font-size:clamp(24px,7.5vw,38px);line-height:1.1}.words b{font-weight:900;overflow-wrap:anywhere}.words u{width:44px;border-bottom:4px solid;text-decoration:none}
 .song{display:flex;gap:12px;align-items:center}.song img{width:64px;height:64px;border-radius:4px;background:var(--ink)}
 .clip iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px;background:var(--ink)}
 /* manche */
@@ -210,11 +211,14 @@ function game() {
     ${boss && (!mine || !v.picking) ? '<button type="button" data-act="next">Musique suivante</button>' : ''}
     ${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener" style="color:inherit">Écouter sur Deezer</a>` : ''}</div></div>`;
 }
+// Premier et dernier mot de la phrase, un trait par mot manquant.
+const words = h => !h ? '' : `<p class="words"><b>${esc(h.first)}</b>${'<u></u>'.repeat(Math.max(0, h.n - 2))}<b>${esc(h.last)}</b></p>`;
 function singing(r, boss) {
   const g = r.sing, me = g.by === S.you, who = me ? 'toi' : esc(nameOf(g.by)), judge = g.voters.includes(S.you), st = S.state;
   const head = st === 'prepare' ? (me ? 'C\'est à toi !' : `Au tour de ${who}`) : st === 'play' ? 'Écoute bien' : st === 'sing' ? (me ? 'Chante la suite !' : `${who} chante`) : 'On vérifie';
-  const line = st === 'prepare' ? (me ? 'Quand la musique se coupe, chante la suite.' : 'Quand la musique se coupe, écoute-le chanter.') : st === 'play' ? 'La musique va se couper...' : st === 'sing' ? (me ? 'À voix haute, pour que les autres t\'entendent.' : 'Retiens ses paroles, tu vas voter.') : judge && !g.voted ? 'C\'étaient les bonnes paroles ?' : `Les autres votent : ${g.votes} sur ${g.voters.length}.`;
+  const line = st === 'prepare' ? (me ? 'Quand la musique se coupe, chante la suite.' : 'Quand la musique se coupe, écoute-le chanter.') : st === 'play' ? 'La musique va se couper...' : st === 'sing' ? (me ? g.hint ? `Commence par « ${esc(g.hint.first)} » et finis par « ${esc(g.hint.last)} ».` : 'À voix haute, pour que les autres t\'entendent.' : 'Retiens ses paroles, tu vas voter.') : judge && !g.voted ? 'C\'étaient les bonnes paroles ?' : `Les autres votent : ${g.votes} sur ${g.voters.length}.`;
   return `<div class="two game q"><div>${disc(st === 'prepare' ? '...' : '', st === 'sing' || st === 'prepare' ? '' : 'spin')}</div><div class="ask"><h2>${head}</h2><p>${line}</p>
+    ${words(g.hint)}
     <div class="song"><img alt="" src="${esc(g.cover)}"><div><strong>${esc(g.title)}</strong><br>${esc(g.artist)}</div></div>
     ${blocked ? '<button type="button" class="main" data-act="sound">Appuie pour lancer le son</button>' : ''}
     ${st === 'sing' && me ? '<button type="button" class="main" data-act="done">J\'ai fini</button>' : ''}
