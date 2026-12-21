@@ -140,26 +140,44 @@ const inside = (v, target) => forms(target).some(f => norm(f).length >= 4 && nor
 
 /* ---------- Clips YouTube (100 recherches gratuites par jour) ---------- */
 let clipsPausedUntil = 0;
+const MIN_SUBS = 20000;
 const unescape = s => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+async function youtube(path, params) {
+  const r = await fetch(`${YT_API}/${path}?${new URLSearchParams({ ...params, key: YT })}`, { signal: AbortSignal.timeout(6000) });
+  if (!r.ok) { if (r.status === 403 || r.status === 429) clipsPausedUntil = Date.now() + 36e5; throw new Error('YouTube ' + r.status); }
+  return (await r.json()).items || [];
+}
+// La chaîne doit porter le nom de l'artiste et rien d'autre que « officiel », « VEVO », « TV »...
+// « Jul Fan », « Best of PNL » ou « Rap Clips FR » sont donc refusées.
+const CHANNEL = { soprano: ['sopranopsy4', 'sopranopsy4delarime'], gims: ['maitregims'], damso: ['thedamso'] };
+function ownChannel(channel, names) {
+  const ch = norm(channel);
+  return names.some(name => [...forms(name).map(norm), ...(CHANNEL[norm(name)] || [])].some(a => {
+    const at = ch.indexOf(a);
+    if (a.length < 2 || at < 0) return false;
+    return /^(officielle|officiel|official|vevo|tv|music|musique|chaine|channel|rappeur|\d{2,3})*$/.test(ch.slice(0, at) + ch.slice(at + a.length));
+  }));
+}
 function findClip(track) {
   if (!YT || Date.now() < clipsPausedUntil) return Promise.resolve(null);
   return cached('y' + track.id, async () => {
-    const q = new URLSearchParams({ part: 'snippet', type: 'video', maxResults: '8', videoEmbeddable: 'true', regionCode: 'FR', q: `${track.artist} ${track.title} clip officiel`, key: YT });
-    const r = await fetch(`${YT_API}/search?${q}`, { signal: AbortSignal.timeout(6000) });
-    if (!r.ok) { if (r.status === 403 || r.status === 429) clipsPausedUntil = Date.now() + 36e5; throw new Error('YouTube ' + r.status); }
-    const title = norm(forms(track.title)[1] || track.title), names = track.names.map(norm);
-    let best = null, top = 0;
-    for (const v of (await r.json()).items || []) {
-      const t = unescape(v.snippet.title), n = norm(t), ch = norm(v.snippet.channelTitle);
-      if (!n.includes(title) || !names.some(a => n.includes(a) || ch.includes(a))) continue;
-      if (/\b(lyrics?|paroles|karaok[eé]|cover|reprise|type beat|instru\w*|remix|live|r[eé]action|sped|slowed|8d|planet[e]? rap)\b/i.test(t) && !/\b(live|remix)\b/i.test(track.title)) continue;
-      // Seulement un vrai clip : chaîne de l'artiste, ou « clip officiel » dans le titre. Pas les chaînes « Topic » (image fixe) ni les reposts.
-      const own = names.some(a => ch.includes(a)), official = /clip\s*officiel|official\s*(music\s*)?video/i.test(t);
-      if (/ - topic$/i.test(v.snippet.channelTitle) || (!own && !official) || /\(?\b(audio|visualizer|visuali[sz]er|cover art)\b/i.test(t)) continue;
-      const score = 1 + (names.some(a => ch.includes(a)) ? 3 : 0) + (/clip|official|officiel/i.test(t) ? 2 : 0) - (/audio/i.test(t) ? 2 : 0);
-      if (score > top) { top = score; best = v.id.videoId; }
+    const items = await youtube('search', { part: 'snippet', type: 'video', maxResults: '15', videoEmbeddable: 'true', regionCode: 'FR', q: `${track.artist} ${track.title} clip officiel` });
+    const title = norm(forms(track.title)[1] || track.title);
+    const good = [];
+    for (const v of items) {
+      const t = unescape(v.snippet.title), channel = unescape(v.snippet.channelTitle);
+      if (!norm(t).includes(title) || / - topic$/i.test(channel) || !ownChannel(channel, track.names)) continue;
+      if (/\b(audio|visuali[sz]er|cover|lyrics?|paroles|karaok[eé]|reprise|type beat|instru\w*|remix|live|r[eé]action|making[ -]of|teaser|extrait|trailer|sped|slowed|8d|freestyle|planet[e]? rap)\b/i.test(t) && !/\b(live|remix|freestyle)\b/i.test(track.title)) continue;
+      good.push({ id: v.id.videoId, by: v.snippet.channelId, label: `${t} | ${channel}`, score: /clip|official|officiel/i.test(t) ? 2 : 1 });
     }
-    return /^[\w-]{11}$/.test(best || '') ? best : null;
+    if (good.length) { // une copie peut prendre le nom de l'artiste, pas ses abonnés
+      const stats = await youtube('channels', { part: 'statistics', id: [...new Set(good.map(g => g.by))].join(',') });
+      const subs = Object.fromEntries(stats.map(c => [c.id, Number(c.statistics.subscriberCount) || 0]));
+      for (const g of good) g.subs = subs[g.by] || 0;
+    }
+    const best = good.filter(g => g.subs >= MIN_SUBS && /^[\w-]{11}$/.test(g.id)).sort((a, b) => b.score - a.score || b.subs - a.subs)[0];
+    console.log(`Clip : ${track.artist} - ${track.title} => ${best ? `${best.label} (${best.subs} abonnés)` : 'aucun, pochette'}`);
+    return best ? best.id : null;
   }, 24 * 7).catch(e => { console.log(e.message); return null; });
 }
 
