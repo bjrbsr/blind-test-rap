@@ -49,7 +49,8 @@ label{font-weight:700;display:grid;gap:6px}
 /* modes */
 .modes{display:grid;gap:10px}.modes button{text-align:left;display:grid;gap:2px}.modes strong{font-size:17px}.modes span{font-size:14px;font-weight:500;line-height:1.3}
 .need{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}.need li{border:2px dashed;border-radius:99px;padding:5px 14px;font-weight:700}.need .ok{background:var(--ink);color:#fff;border-style:solid;border-color:var(--ink)}.need .ok::before{content:'✓ '}
-.words{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;font-size:clamp(24px,7.5vw,38px);line-height:1.1}.words b{font-weight:900;overflow-wrap:anywhere}.words u{width:44px;border-bottom:4px solid;text-decoration:none}
+.words{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;font-size:clamp(24px,7.5vw,38px);line-height:1.1}.words b{font-weight:900;overflow-wrap:anywhere}.words i{display:inline-block;width:36px;border-bottom:4px solid;margin:0 2px}.intro{font-size:15px}.typed{font-size:19px;font-weight:700;line-height:1.6;overflow-wrap:anywhere}.typed span{text-decoration:line-through;opacity:.5}.typed .ok{opacity:1;text-decoration:none;background:#fff;border-radius:6px;padding:1px 6px}
+.words u{width:44px;border-bottom:4px solid;text-decoration:none}
 .song{display:flex;gap:12px;align-items:center}.song img{width:64px;height:64px;border-radius:4px;background:var(--ink)}
 .clip iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px;background:var(--ink)}
 /* manche */
@@ -79,7 +80,7 @@ const $ = s => document.querySelector(s), app = $('#app'), au = $('#au');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mem = { get(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) } catch { return null } }, set(k, v, s) { try { (s ? sessionStorage : localStorage).setItem(k, v) } catch {} }, del(k) { try { sessionStorage.removeItem(k) } catch {} } };
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
-let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, times = {}, clips = false;
+let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, times = {}, clips = false, canWrite = false, replay = 0;
 let muted = mem.get('muted') === '1';
 const invited = /^#[A-Za-z]{4}$/.test(location.hash) ? location.hash.slice(1).toUpperCase() : '';
 
@@ -96,7 +97,7 @@ const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 
 function got(m) {
   if (m.t === 'hello') {
-    themes = m.themes; times = m.times; clips = m.clips;
+    themes = m.themes; times = m.times; clips = m.clips; canWrite = m.write;
     const key = mem.get('key'), code = mem.get('room');
     if (key && code) send({ t: 'join', code, key, quiet: true }); else if (!S) render();
   } else if (m.t === 'joined') { mem.set('key', m.key, true); mem.set('room', m.code, true); history.replaceState(null, '', '#' + m.code); err = ''; }
@@ -109,7 +110,8 @@ function got(m) {
     if (navigator.vibrate) navigator.vibrate(80);
     if (S.round.options) { S.round.locked = true; render(); }
     else { const i = $('#gapin'); if (i) { i.value = ''; i.focus(); i.classList.remove('shake'); void i.offsetWidth; i.classList.add('shake'); } }
-  } else if (m.t === 'right') { const h = $('.ask h2'); if (h) h.textContent = 'Bonne réponse !'; app.querySelectorAll('.ans button,.ans input').forEach(b => { b.disabled = true; }); }
+  } else if (m.t === 'again') hearIntro();
+  else if (m.t === 'right') { const h = $('.ask h2'); if (h) h.textContent = 'Bonne réponse !'; app.querySelectorAll('.ans button,.ans input').forEach(b => { b.disabled = true; }); }
   else if (m.t === 'artists') { found = m; const r = $('#found'); if (r) r.innerHTML = results(); }
   else if (m.t === 'state') state(m);
 }
@@ -140,7 +142,7 @@ function state(m) {
   if (m.state === 'sing' || m.state === 'check') endAt = performance.now() + r.left;
   if (m.state === 'play') { endAt = performance.now() + r.left; if (!old || old.state !== 'play') play(); }
   if (r && r.sing) { // coupure, puis reprise au même endroit
-    if (m.state === 'sing') au.pause();
+    if (m.state === 'sing' && (!old || old.state !== 'sing')) { replay = 0; au.pause(); }
     if (m.state === 'check' && (!old || old.state !== 'check')) { if (Math.abs(au.currentTime - r.sing.cut) > 0.6) au.currentTime = r.sing.cut; play(); } // déjà au bon endroit : on ne cherche pas, le son reprend net
   }
   if (!r) { au.pause(); au.dataset.u = ''; }
@@ -181,15 +183,15 @@ function lobby() {
   ${boss ? `<div class="two lob"><section class="opts"><h2>Choisis le thème</h2><div class="themes">${themes.map(t => `<button type="button" data-act="theme" data-v="${t.id}" style="--t:${t.color}" class="${t.id === s.theme ? 'on' : ''}" aria-pressed="${t.id === s.theme}"><strong>${esc(t.name)}</strong><span>${esc(t.custom && s.artist ? s.artist.name : t.sub)}</span></button>`).join('')}</div>
     ${th.custom ? `<label>Quel artiste ?<input id="q" autocomplete="off" placeholder="${s.artist ? esc(s.artist.name) : 'Ninho, Booba...'}"></label><div id="found">${results()}</div>` : ''}</section>
     <section class="opts"><h2>Mode de jeu</h2>
-    <div class="modes">${[['rapide', 'Rapide', 'Une question par musique, le plus rapide gagne.'], ['paroles', 'Termine les paroles', 'La musique se coupe, chante la suite. Les autres votent.'], ['expert', 'Sans aide', 'Trouve le titre et l\'artiste de tête. Bonus album de temps en temps.']].map(([v, t, d]) => `<button type="button" data-act="game" data-v="${v}" class="${s.game === v ? 'on' : ''}" aria-pressed="${s.game === v}"><strong>${t}</strong><span>${d}</span></button>`).join('')}</div>
+    <div class="modes">${[['rapide', 'Rapide', 'Une question par musique, le plus rapide gagne.'], ['paroles', 'Chante les paroles', 'Dans la même pièce : la musique se coupe, un joueur chante la suite, les autres votent.'], ['ecrire', 'Écris les paroles', 'À distance ou ensemble : tout le monde écrit la suite sur son téléphone.'], ['expert', 'Sans aide', 'Trouve le titre et l\'artiste de tête. Bonus album de temps en temps.']].filter(x => x[0] !== 'ecrire' || canWrite).map(([v, t, d]) => `<button type="button" data-act="game" data-v="${v}" class="${s.game === v ? 'on' : ''}" aria-pressed="${s.game === v}"><strong>${t}</strong><span>${d}</span></button>`).join('')}</div>
     <h2>Réglages</h2>
     <div><p>Nombre de musiques</p><div class="row">${[5, 10, 15, 20, 30].map(n => btn('count', n, n, s.count === n)).join('')}</div></div>
-    <div><p>${s.game === 'paroles' ? 'Temps pour chanter' : 'Temps par musique'}</p><div class="row">${times[s.game].map(n => btn('seconds', n, n + ' s', s.seconds === n)).join('')}</div></div>
+    <div><p>${{ paroles: 'Temps pour chanter', ecrire: 'Temps pour écrire' }[s.game] || 'Temps par musique'}</p><div class="row">${times[s.game].map(n => btn('seconds', n, n + ' s', s.seconds === n)).join('')}</div></div>
     ${clips ? `<div><p>Clip à la réponse</p><div class="row">${btn('clip', '1', 'Oui', s.clip)}${btn('clip', '0', 'Non', !s.clip)}</div></div>` : ''}
     ${s.game !== 'rapide' ? '' : `<div><p>Questions</p><div class="row">${[['mix', 'Mélange'], ['choix', '4 choix'], ['trous', 'À trous']].map(([v, t]) => btn('mode', v, t, s.mode === v)).join('')}</div></div>`}
     <button type="button" class="main" data-act="start" ${ready ? '' : 'disabled'}>${ready ? 'Lancer la partie' : 'Choisis un artiste'}</button>
     <h2>${pl(S.players.length, 'joueur')}</h2>${people(S.players)}</section></div>`
-  : `<div class="two"><div>${disc(s.count, 'spin', 1)}</div><section class="opts"><h2>${esc(th.custom && s.artist ? 'Spécial ' + s.artist.name : th.name)}</h2><p>${{ rapide: 'Mode rapide', expert: 'Mode sans aide', paroles: 'Termine les paroles' }[s.game]}, ${s.count} musiques, ${s.seconds} secondes ${s.game === 'paroles' ? 'pour chanter' : 'chacune'}. ${esc(nameOf(S.host))} choisit et lance la partie.</p>${people(S.players)}</section></div>`}`;
+  : `<div class="two"><div>${disc(s.count, 'spin', 1)}</div><section class="opts"><h2>${esc(th.custom && s.artist ? 'Spécial ' + s.artist.name : th.name)}</h2><p>${{ rapide: 'Mode rapide', expert: 'Mode sans aide', paroles: 'Chante les paroles', ecrire: 'Écris les paroles' }[s.game]}, ${s.count} musiques, ${s.seconds} secondes ${{ paroles: 'pour chanter', ecrire: 'pour écrire' }[s.game] || 'chacune'}. ${esc(nameOf(S.host))} choisit et lance la partie.</p>${people(S.players)}</section></div>`}`;
 }
 function game() {
   const r = S.round, v = r.reveal, boss = S.host === S.you;
@@ -205,20 +207,36 @@ function game() {
   const mine = v.winner === S.you, others = S.players.filter(p => p.id !== S.you && p.on);
   return top + `<div class="two game">${v.clip ? `<div class="clip"><iframe title="Clip de ${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip)}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&rel=0&start=35"></iframe></div>` : `<div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div>`}<div class="ask">
     <div><h2>${esc(v.title)}</h2><p><strong>${esc(v.artist)}</strong></p><p>${esc(v.album)}${v.year ? ', ' + v.year : ''}</p></div>
-    <p class="msg" role="status">${r.sing ? (r.sing.ok ? `${mine ? 'Bien chanté ! +1 point pour toi' : esc(nameOf(r.sing.by)) + ' a bon, +1 point'}.` : `${r.sing.by === S.you ? 'Raté pour cette fois' : 'Pas de point pour ' + esc(nameOf(r.sing.by))}.`) : v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.'}${v.malusTo ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
+    <p class="msg" role="status">${r.sing && r.sing.write ? wrote(r.sing, v, mine) : r.sing ? (r.sing.ok ? `${mine ? 'Bien chanté ! +1 point pour toi' : esc(nameOf(r.sing.by)) + ' a bon, +1 point'}.` : `${r.sing.by === S.you ? 'Raté pour cette fois' : 'Pas de point pour ' + esc(nameOf(r.sing.by))}.`) : v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.'}${v.malusTo && !(r.sing && r.sing.write) ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
     ${mine && v.picking ? `<strong>À qui tu donnes +1 malus ?</strong><div class="pick">${others.map(p => `<button type="button" data-act="malus" data-v="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+    ${r.sing && r.sing.write ? typed(r.sing.mine) + `<ul class="ppl">${[...r.sing.results].sort((a, b) => b.points - a.points || b.share - a.share).map(x => `<li>${esc(nameOf(x.id))}<em>${x.share} %, +${x.points}</em></li>`).join('')}</ul>` : ''}
     ${r.need ? `<ul class="need">${chips()}</ul>` : ''}
     ${boss && (!mine || !v.picking) ? '<button type="button" data-act="next">Musique suivante</button>' : ''}
     ${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener" style="color:inherit">Écouter sur Deezer</a>` : ''}</div></div>`;
 }
-// Premier et dernier mot de la phrase, un trait par mot manquant.
-const words = h => !h ? '' : `<p class="words"><b>${esc(h.first)}</b>${'<u></u>'.repeat(Math.max(0, h.n - 2))}<b>${esc(h.last)}</b></p>`;
+// Un trait par mot. Ligne courte : seulement la première lettre du premier mot et la dernière du dernier.
+const words = h => !h ? '' : `<p class="words"><b>${esc(h.first)}${h.short ? '<i></i>' : ''}</b>${'<u></u>'.repeat(Math.max(0, h.n - 2))}<b>${h.short ? '<i></i>' : ''}${esc(h.last)}</b></p>`;
+const intro = h => !h || !h.intro ? '' : `<p class="intro">Juste avant : <strong>${esc(h.intro[0])}</strong> ... <strong>${esc(h.intro[1])}</strong></p>`;
+const typed = w => !w ? '' : w.length ? `<p class="typed">${w.map(x => `<span class="${x.ok ? 'ok' : ''}">${esc(x.w)}</span>`).join(' ')}</p>` : '<p>Tu n\'as rien écrit.</p>';
+function hearIntro() { const g = S && S.round && S.round.sing; if (!g || g.from === null || S.state !== 'sing') return; replay = 1; au.currentTime = g.from; play(); }
+function sendText() { const i = $('#gapin'); S.round.sing.sent = true; send({ t: 'write', v: i ? i.value : '' }); if (i) { i.disabled = true; app.querySelectorAll('.ans button').forEach(b => { b.disabled = true; }); $('.ask h2').textContent = 'C\'est envoyé !'; } }
+function wrote(g, v, mine) {
+  const m = g.results.find(x => x.id === S.you);
+  return (m ? `Tu as ${m.share} % des paroles, ${m.points ? '+' + pl(m.points, 'point') : 'pas de point'}.` : 'Tu n\'as pas répondu.') + (v.winner ? (mine ? ' Meilleure réponse !' : ` Meilleure réponse : ${esc(nameOf(v.winner))}.`) : '') + (v.malusTo ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : '');
+}
 function singing(r, boss) {
-  const g = r.sing, me = g.by === S.you, who = me ? 'toi' : esc(nameOf(g.by)), judge = g.voters.includes(S.you), st = S.state;
-  const head = st === 'prepare' ? (me ? 'C\'est à toi !' : `Au tour de ${who}`) : st === 'play' ? 'Écoute bien' : st === 'sing' ? (me ? 'Chante la suite !' : `${who} chante`) : 'On vérifie';
-  const line = st === 'prepare' ? (me ? 'Quand la musique se coupe, chante la suite.' : 'Quand la musique se coupe, écoute-le chanter.') : st === 'play' ? 'La musique va se couper...' : st === 'sing' ? (me ? g.hint ? `Commence par « ${esc(g.hint.first)} » et finis par « ${esc(g.hint.last)} ».` : 'À voix haute, pour que les autres t\'entendent.' : 'Retiens ses paroles, tu vas voter.') : judge && !g.voted ? 'C\'étaient les bonnes paroles ?' : `Les autres votent : ${g.votes} sur ${g.voters.length}.`;
-  return `<div class="two game q"><div>${disc(st === 'prepare' ? '...' : '', st === 'sing' || st === 'prepare' ? '' : 'spin')}</div><div class="ask"><h2>${head}</h2><p>${line}</p>
-    ${words(g.hint)}
+  const g = r.sing, me = g.by === S.you, who = g.write ? '' : me ? 'toi' : esc(nameOf(g.by)), judge = g.voters.includes(S.you), st = S.state;
+  const on = S.players.filter(p => p.on).length;
+  const head = st === 'prepare' ? (g.write ? 'Prépare-toi' : me ? 'C\'est à toi !' : `Au tour de ${who}`) : st === 'play' ? 'Écoute bien' : st === 'sing' ? (g.write ? (g.sent ? 'C\'est envoyé !' : 'Écris la suite !') : me ? 'Chante la suite !' : `${who} chante`) : 'On vérifie';
+  const line = st === 'prepare' ? (g.write ? 'Quand la musique se coupe, écris la suite.' : me ? 'Quand la musique se coupe, chante la suite.' : 'Quand la musique se coupe, écoute-le chanter.') : st === 'play' ? 'La musique va se couper...'
+    : st === 'sing' ? (g.write ? `Réponses reçues : <span class="count">${g.count} sur ${on}</span>` : me ? 'À voix haute, pour que les autres t\'entendent.' : 'Retiens ses paroles, tu vas voter.')
+    : g.write ? 'Écoute, la chanson donne la réponse.' : judge && !g.voted ? 'C\'étaient les bonnes paroles ?' : `Les autres votent : ${g.votes} sur ${g.voters.length}.`;
+  const canHear = st === 'sing' && g.from !== null && (g.write || (me && !g.replayed));
+  return `<div class="two game q ${st === 'sing' ? 'g' : ''}"><div>${disc(st === 'prepare' ? '...' : '', st === 'sing' || st === 'prepare' ? '' : 'spin')}</div><div class="ask"><h2>${head}</h2><p>${line}</p>
+    ${intro(g.hint)}${words(g.hint)}
+    ${st === 'sing' && g.write ? `<form id="wf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="200" aria-label="La suite des paroles" placeholder="La suite des paroles" ${g.sent ? 'disabled' : ''}><button ${g.sent ? 'disabled' : ''}>Envoyer</button></form>` : ''}
+    ${g.write && st === 'check' ? typed(g.mine) : ''}
+    ${canHear ? '<button type="button" data-act="again">Réécouter l\'intro</button>' : ''}
     <div class="song"><img alt="" src="${esc(g.cover)}"><div><strong>${esc(g.title)}</strong><br>${esc(g.artist)}</div></div>
     ${blocked ? '<button type="button" class="main" data-act="sound">Appuie pour lancer le son</button>' : ''}
     ${st === 'sing' && me ? '<button type="button" class="main" data-act="done">J\'ai fini</button>' : ''}
@@ -231,6 +249,10 @@ function end() {
   ${boss ? '<button type="button" class="main" data-act="start">Rejouer ce thème</button><button type="button" data-act="stop">Changer de thème</button>' : `<p>${esc(nameOf(S.host))} peut relancer une partie.</p>`}</div></div>`;
 }
 function render(force) {
+  if (!force && S && S.state === 'sing' && screen === 'sing' + S.round.n && S.round.sing && S.round.sing.write && $('#gapin')) { // on ne touche pas à la saisie
+    $('.count').textContent = `${S.round.sing.count} sur ${S.players.filter(p => p.on).length}`;
+    $('.strip').innerHTML = strip(); return;
+  }
   if (!force && S && S.state === 'play' && screen === 'play' + S.round.n && $('#gapin') && S.round.need) return patch();
   if (S && S.state === 'reveal' && screen === 'reveal' + S.round.n && $('.clip')) { // ne pas recharger le clip en cours
     const t = document.createElement('div'); t.innerHTML = game();
@@ -252,7 +274,8 @@ function tick() {
   requestAnimationFrame(tick);
   if (!S || !['play', 'sing', 'check'].includes(S.state)) return;
   const sg = S.round.sing;
-  if (sg && S.state === 'play' && !au.paused && au.currentTime >= sg.cut) au.pause();
+  if (sg && (S.state === 'play' || (S.state === 'sing' && replay)) && !au.paused && !au.seeking && au.currentTime >= sg.cut) { au.pause(); replay = 0; }
+  if (sg && sg.write && S.state === 'sing' && !sg.sent && endAt - performance.now() < 700) sendText(); // fin du temps : on envoie ce qui est écrit
   const d = $('.disc'), left = Math.max(0, endAt - performance.now()); if (!d) return;
   d.style.setProperty('--p', left / S.round.span);
   const n = String(Math.ceil(left / 1000)), b = d.querySelector('b'); if (b.textContent !== n) b.textContent = n;
@@ -266,6 +289,7 @@ const elapsed = () => t0 ? Math.round(performance.now() - t0) : undefined;
 app.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.id === 'hf') return join(false);
+  if (e.target.id === 'wf') { if ($('#gapin').value.trim()) sendText(); return; }
   const i = $('#gapin'); if (i.value.trim()) send({ t: 'answer', v: i.value, ms: elapsed() });
 });
 let timer;
@@ -284,6 +308,7 @@ app.addEventListener('click', async e => {
     case 'malus': return send({ t: 'malus', to: v });
     case 'mute': muted = !muted; au.muted = muted; clipSay(muted || !au.ended ? 'mute' : 'unMute'); mem.set('muted', muted ? '1' : '0'); return render(true);
     case 'sound': play(); return render(true);
+    case 'again': if (S.round.sing.write) return hearIntro(); b.remove(); return send({ t: 'again' });
     case 'done': b.disabled = true; return send({ t: 'done' });
     case 'vote': app.querySelectorAll('.pick button').forEach(x => { x.disabled = true; }); return send({ t: 'vote', v: v === '1' });
     case 'game': return send({ t: 'set', game: v });

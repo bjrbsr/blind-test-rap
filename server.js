@@ -12,8 +12,8 @@ const SPEED = Number(process.env.SPEED || 1); // sert aux tests
 const YT = process.env.YOUTUBE_KEY || ''; // facultatif : affiche le clip à la réponse
 const YT_API = process.env.YOUTUBE_API || 'https://www.googleapis.com/youtube/v3';
 const T = { prepare: 3500, reveal: 7000, clip: 15000, pick: 15000, grace: 350 };
-const TIMES = { rapide: [10, 15, 20, 28], expert: [20, 30, 45, 60], paroles: [5, 10, 15] };
-const USUAL = { rapide: 20, expert: 30, paroles: 10 };
+const TIMES = { rapide: [10, 15, 20, 28], expert: [20, 30, 45, 60], paroles: [5, 10, 15], ecrire: [20, 30, 45] };
+const USUAL = { rapide: 20, expert: 30, paroles: 10, ecrire: 30 };
 const MAX_PLAYERS = 12;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wait = ms => sleep(ms / SPEED);
@@ -228,17 +228,36 @@ function chooseLine(heard, lines) {
     const l = lines[i], n = l.w.length, prev = lines[i - 1];
     if (n < 4 || n > 12 || !prev.w.length || l.w[0] === l.w[n - 1] || prev.w.join() === l.w.join()) continue;
     const p = l.t - d, end = (lines[i + 1] ? lines[i + 1].t : l.t + 5) - d;
-    if (p < 4 || p > 14 || end > 27 || end - p > 9 || end - p < 0.8 || prev.t - d > p - 0.8) continue;
+    if (p < 8 || p > 18 || end > 28 || end - p > 9 || end - p < 0.8 || prev.t - d > p - 0.8) continue;
     // Moment exact : le premier mot (ou le deuxième) tel qu'il est entendu, sinon l'heure de la ligne.
     const hear = (w, from, to) => heard.filter(h => norm(h.t) === norm(w) && h.a > from && h.a < to).sort((x, y) => Math.abs(x.a - p) - Math.abs(y.a - p))[0];
     const h0 = hear(l.w[0], p - 0.9, p + 0.9), h1 = h0 ? null : hear(l.w[1], p - 0.6, p + 1.3);
     let at = h0 ? h0.a : h1 ? h1.a - 0.25 : p;
     const before = heard.filter(h => h.b <= at + 0.05).pop();
     const cut = before ? Math.max(at - 0.15, Math.min(before.b, at)) : at - 0.15;
-    const score = (h0 ? 2 : h1 ? 1 : 0) - Math.max(0, p - 6) * 0.25 - Math.abs(n - 7) * 0.15;
-    if (score > top) { top = score; best = { cut, first: l.w[0], last: l.w[n - 1], n }; }
+    const score = (h0 ? 2 : h1 ? 1 : 0) - Math.abs(p - 11.5) * 0.25 - Math.abs(n - 7) * 0.15;
+    if (score > top) { top = score; best = { cut, line: l.w, long: Math.min(9, end - p), from: Math.max(0, prev.t - d - 0.3), intro: [prev.w[0], prev.w[prev.w.length - 1]] }; }
   }
   return best;
+}
+// Ce que voient les joueurs : premier et dernier mot, ou juste une lettre de chaque côté si la ligne est courte.
+function hintOf(p) {
+  const n = p.line.length, a = p.line[0], z = p.line[n - 1], short = n <= 6;
+  return { n, short, first: short ? a[0] : a, last: short ? z[z.length - 1] : z, intro: p.intro };
+}
+// Compare une réponse écrite : « j'suis » vaut « je suis », et une petite faute passe.
+const SAME = { j: 'je', t: 'tu', te: 'tu', l: 'le', la: 'le', d: 'de', m: 'me', n: 'ne', s: 'se', c: 'ce', qu: 'que', y: 'il' };
+const pieces = w => String(w).toLowerCase().split(/['’\-]/).map(norm).filter(Boolean).map(x => SAME[x] || x);
+function correct(text, line) {
+  const words = String(text || '').split(/\s+/).filter(x => norm(x)).slice(0, 40);
+  const a = words.flatMap((w, i) => pieces(w).map(t => ({ t, i }))), b = line.flatMap(pieces);
+  const eq = (x, y) => x === y || (y.length >= 5 && near(x, y));
+  const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = eq(a[i].t, b[j]) ? 1 + L[i + 1][j + 1] : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ok = new Set();
+  for (let i = 0, j = 0; i < a.length && j < b.length;) { if (eq(a[i].t, b[j]) && L[i][j] === 1 + L[i + 1][j + 1]) { ok.add(i++); j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++; }
+  const share = b.length ? ok.size / Math.max(b.length, a.length * 0.8) : 0; // écrire des mots au hasard ne rapporte pas
+  return { share, points: share >= 0.9 ? 3 : share >= 0.65 ? 2 : share >= 0.35 ? 1 : 0, words: words.map((w, i) => ({ w, ok: a.some((x, k) => x.i === i) && a.every((x, k) => x.i !== i || ok.has(k)) })) };
 }
 async function timedLines(track, seconds) {
   const ask = async path => {
@@ -274,8 +293,8 @@ function listen(track, now, language) {
     const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
     if (!r.ok) { if (r.status === 429) earsPausedUntil = Date.now() + 60000; if (r.status === 401) earsPausedUntil = Date.now() + 36e5; throw new Error('Groq ' + r.status); }
     const heard = ((await r.json()).words || []).map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t);
-    const p = chooseLine(heard, lines); // on ne garde que deux mots, un nombre et un moment
-    say(p ? `coupure à ${p.cut.toFixed(1)} s, ligne de ${p.n} mots` : 'calage pas assez sûr');
+    const p = chooseLine(heard, lines); // la ligne reste sur le serveur, pour corriger les réponses écrites
+    say(p ? `coupure à ${p.cut.toFixed(1)} s, ligne de ${p.line.length} mots` : 'calage pas assez sûr');
     return p;
   }, 24 * 7);
 }
@@ -305,7 +324,10 @@ class Room {
       round: r && this.state !== 'lobby' ? {
         n: this.n, total: this.total, ask: r.q.ask, options: r.q.options, gap: r.q.gap, preview: r.preview,
         left: ['play', 'sing', 'check'].includes(this.state) ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, span: r.span || this.settings.seconds * 1000,
-        sing: r.singer ? { hint: r.hint && ['sing', 'check', 'reveal'].includes(this.state) ? { first: r.hint.first, last: r.hint.last, n: r.hint.n } : null, by: r.singer, cut: r.cut, title: r.track.title, artist: r.track.names.join(', '), cover: r.track.cover, voters: this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok } : null, locked: r.out.has(p.id),
+        sing: r.lyrics ? { write: r.write, hint: ['sing', 'check', 'reveal'].includes(this.state) ? r.hint : null, by: r.singer, cut: r.cut, from: r.phrase ? r.phrase.from : null, replayed: !!r.replayed, title: r.track.title, artist: r.track.names.join(', '), cover: r.track.cover,
+          voters: r.write ? [] : this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok, sent: r.texts.has(p.id), count: r.texts.size,
+          results: this.state === 'reveal' && r.write ? [...r.texts].map(([id, x]) => ({ id, points: x.points, share: Math.round(x.share * 100) })) : null,
+          mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id),
         need: r.need, got: r.need ? this.got(p.id) : null,
         reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
@@ -316,26 +338,49 @@ class Room {
   phase(name, ms, alive) {
     const r = this.round;
     if (!alive() || r.skipped) return Promise.resolve();
-    this.state = name; r.span = ms; r.endsAt = Date.now() + ms / SPEED;
+    this.state = name; r.span = ms; r.startedAt = Date.now(); r.endsAt = Date.now() + ms / SPEED;
     return new Promise(done => { r.finish = done; r.timer = setTimeout(done, ms / SPEED); this.sync(); }).then(() => clearTimeout(r.timer));
   }
   // Termine les paroles : la musique se coupe, le chanteur continue, le son reprend au même endroit et les autres votent.
   async singRound(track, preview, alive) {
     const on = this.online();
     if (!on.length) { await wait(1000); return false; }
-    this.turn = (this.turn || 0) + 1;
-    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, singer: on[this.turn % on.length].id, hint: this.phrase, cut: this.phrase ? this.phrase.cut : 6 + rnd(5), votes: new Map(), q: { ask: '', answer: track.title } };
+    const write = this.settings.game === 'ecrire';
+    if (!write) this.turn = (this.turn || 0) + 1;
+    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, lyrics: true, write, texts: new Map(), singer: write ? null : on[this.turn % on.length].id, phrase: this.phrase, hint: this.phrase ? hintOf(this.phrase) : null, cut: this.phrase ? this.phrase.cut : 9 + rnd(5), votes: new Map(), q: { ask: '', answer: track.title } };
     if (this.settings.clip) findClip(track).then(id => { r.clip = id; });
     await this.phase('prepare', 5000, alive);
     await this.phase('play', r.cut * 1000 + 700, alive);
     await this.phase('sing', this.settings.seconds * 1000, alive);
-    await this.phase('check', 20000, alive);
+    await this.phase('check', write ? (r.phrase.long + 1.5) * 1000 : 20000, alive);
     if (!alive()) return false;
+    if (write) {
+      if (!r.skipped) for (const [id, x] of r.texts) { const p = this.players.find(y => y.id === id); if (p) p.wins += x.points; }
+      const [id, top] = [...r.texts].filter(([, x]) => x.points >= 2).sort((a, b) => b[1].points - a[1].points || b[1].share - a[1].share || a[1].ms - b[1].ms)[0] || [];
+      if (top && !r.skipped) r.winner = id;
+      return true;
+    }
     const yes = [...r.votes.values()].filter(Boolean).length;
     r.ok = !r.skipped && r.votes.size > 0 && yes * 2 >= r.votes.size; // égalité : on est sympa, c'est bon
     const w = this.players.find(p => p.id === r.singer);
     if (r.ok && w) { w.wins++; r.winner = w.id; }
     return true;
+  }
+  write(p, v) {
+    const r = this.round;
+    if (this.state !== 'sing' || !r.write || r.texts.has(p.id)) return;
+    r.texts.set(p.id, { ...correct(String(v || '').slice(0, 240), r.phrase.line), ms: Date.now() - r.startedAt });
+    if (this.online().every(x => r.texts.has(x.id))) r.finish(); else this.sync();
+  }
+  // Le chanteur réécoute l'intro une fois : tout le monde l'entend et le chrono s'allonge d'autant.
+  again(p) {
+    const r = this.round;
+    if (this.state !== 'sing' || r.write || r.singer !== p.id || r.replayed || !r.phrase) return;
+    r.replayed = true;
+    const more = (r.cut - r.phrase.from) * 1000 + 400;
+    clearTimeout(r.timer); r.endsAt += more; r.span = Math.max(r.span, r.endsAt - Date.now());
+    r.timer = setTimeout(r.finish, r.endsAt - Date.now());
+    this.sync(); this.cast({ t: 'again' });
   }
   vote(p, v) {
     const r = this.round;
@@ -376,12 +421,13 @@ class Room {
       if (!alive()) return;
       if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
       this.phrase = null;
-      if (this.settings.game === 'paroles' && GROQ) {
+      if (['paroles', 'ecrire'].includes(this.settings.game) && GROQ) {
         const p = await listen(track, now, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr').catch(e => { console.log(e.message); return undefined; });
         if (!alive()) return;
         if (p === undefined) misses++; else misses = 0;
         // Pas de ligne sûre : morceau suivant. Si un service est en panne, on finit par jouer sans les mots.
         if (p === null || (p === undefined && misses < 4)) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
+        if (!p && this.settings.game === 'ecrire') { this.message = 'Le service de paroles ne répond pas. Réessaie dans quelques minutes.'; break; }
         this.phrase = p || null;
       }
       this.recent = [...this.recent, track.id].slice(-120);
@@ -390,12 +436,12 @@ class Room {
       if (!alive()) return;
     }
     this.state = 'end'; this.round = null;
-    if (!this.n) { this.state = 'lobby'; this.message = 'Deezer ne répond pas. Réessaie dans un instant.'; }
+    if (!this.n) { this.state = 'lobby'; this.message = this.message || 'Deezer ne répond pas. Réessaie dans un instant.'; }
     this.sync();
   }
 
   async playRound(track, preview, pool, single, alive) {
-    if (this.settings.game === 'paroles') return (await this.singRound(track, preview, alive)) && this.reveal();
+    if (['paroles', 'ecrire'].includes(this.settings.game)) return (await this.singRound(track, preview, alive)) && this.reveal();
     const expert = this.settings.game === 'expert';
     const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null };
     if (expert) {
@@ -435,7 +481,7 @@ class Room {
 
   answer(p, m) {
     const r = this.round;
-    if (this.state !== 'play' || !r || r.singer || r.out.has(p.id) || r.right.some(x => x.id === p.id)) return;
+    if (this.state !== 'play' || !r || r.lyrics || r.out.has(p.id) || r.right.some(x => x.id === p.id)) return;
     if (r.need) return this.expert(p, String(m.v || '').slice(0, 80), Number(m.ms));
     const good = r.q.options ? m.v === r.q.answer : says(String(m.v || '').slice(0, 80), r.q.answer);
     if (!good) {
@@ -486,7 +532,7 @@ class Room {
     if (THEMES.some(t => t.id === s.theme)) c.theme = s.theme;
     if (s.artist && Number.isInteger(s.artist.id)) c.artist = { id: s.artist.id, name: String(s.artist.name).slice(0, 60) };
     if ([5, 10, 15, 20, 30].includes(s.count)) c.count = s.count;
-    if (Object.hasOwn(TIMES, s.game) && s.game !== c.game) { c.game = s.game; c.seconds = USUAL[s.game]; }
+    if (Object.hasOwn(TIMES, s.game) && s.game !== c.game && (s.game !== 'ecrire' || GROQ)) { c.game = s.game; c.seconds = USUAL[s.game]; }
     if (TIMES[c.game].includes(s.seconds)) c.seconds = s.seconds;
     if (typeof s.clip === 'boolean') c.clip = s.clip;
     if (['mix', 'choix', 'trous'].includes(s.mode)) c.mode = s.mode;
@@ -513,7 +559,7 @@ wss.on('connection', ws => {
   ws.on('error', () => {});
   const refill = setInterval(() => { budget = Math.min(40, budget + 10); }, 1000);
   const say = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
-  say({ t: 'hello', themes: themesOut, times: TIMES, clips: !!YT });
+  say({ t: 'hello', themes: themesOut, times: TIMES, clips: !!YT, write: !!GROQ });
   ws.on('message', async raw => {
     if (--budget < 0) return;
     let m; try { m = JSON.parse(raw); } catch { return; }
@@ -546,9 +592,11 @@ wss.on('connection', ws => {
     else if (m.t === 'start' && boss) room.start().catch(e => { console.error(e); room.stop(); });
     else if (m.t === 'stop' && boss) room.stop();
     else if (m.t === 'next' && boss && room.state === 'reveal') room.round.skip();
-    else if (m.t === 'next' && boss && room.round && room.round.singer) { room.round.skipped = true; room.round.finish(); }
+    else if (m.t === 'next' && boss && room.round && room.round.lyrics) { room.round.skipped = true; room.round.finish(); }
     else if (m.t === 'done' && room.state === 'sing' && room.round.singer === me.id) room.round.finish();
     else if (m.t === 'vote') room.vote(me, m.v);
+    else if (m.t === 'write') room.write(me, m.v);
+    else if (m.t === 'again') room.again(me);
     else if (m.t === 'leave') ws.close();
     else if (m.t === 'search' && boss) {
       const q = String(m.q || '').trim().slice(0, 40);
@@ -564,7 +612,8 @@ wss.on('connection', ws => {
       me.ws = null;
       if (room.state === 'lobby') { const r = room, p = me; setTimeout(() => { if (!p.ws && r.state === 'lobby') { r.players = r.players.filter(x => x !== p); r.sync(); } }, 45000); }
       const r = room.round;
-      if (r && r.singer && ['prepare', 'play', 'sing', 'check'].includes(room.state)) {
+      if (r && r.write && room.state === 'sing') { if (room.online().length && room.online().every(x => r.texts.has(x.id))) r.finish(); }
+      else if (r && r.singer && ['prepare', 'play', 'sing', 'check'].includes(room.state)) {
         if (r.singer === me.id) { r.skipped = true; r.finish(); } // le chanteur est parti
         else if (room.state === 'check' && r.votes.size && room.voters().every(x => r.votes.has(x.id))) r.finish();
       } else if (room.state === 'play' && r && r.need) { if (room.online().length && room.online().every(x => room.got(x.id).length === r.need.length)) r.finish(); }
