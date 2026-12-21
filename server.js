@@ -12,7 +12,8 @@ const SPEED = Number(process.env.SPEED || 1); // sert aux tests
 const YT = process.env.YOUTUBE_KEY || ''; // facultatif : affiche le clip à la réponse
 const YT_API = process.env.YOUTUBE_API || 'https://www.googleapis.com/youtube/v3';
 const T = { prepare: 3500, reveal: 7000, clip: 15000, pick: 15000, grace: 350 };
-const TIMES = { rapide: [10, 15, 20, 28], expert: [20, 30, 45, 60] };
+const TIMES = { rapide: [10, 15, 20, 28], expert: [20, 30, 45, 60], paroles: [5, 10, 15] };
+const USUAL = { rapide: 20, expert: 30, paroles: 10 };
 const MAX_PLAYERS = 12;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wait = ms => sleep(ms / SPEED);
@@ -205,11 +206,44 @@ class Room {
       players: this.players.map(x => ({ id: x.id, name: x.name, wins: x.wins, malus: x.malus, on: !!x.ws, out: !!(r && r.out.has(x.id)), got: r && r.need && this.state !== 'prepare' ? this.got(x.id).length : null })),
       round: r && this.state !== 'lobby' ? {
         n: this.n, total: this.total, ask: r.q.ask, options: r.q.options, gap: r.q.gap, preview: r.preview,
-        left: this.state === 'play' ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, locked: r.out.has(p.id),
+        left: ['play', 'sing', 'check'].includes(this.state) ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, span: r.span || this.settings.seconds * 1000,
+        sing: r.singer ? { by: r.singer, cut: r.cut, title: r.track.title, artist: r.track.names.join(', '), cover: r.track.cover, voters: this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok } : null, locked: r.out.has(p.id),
         need: r.need, got: r.need ? this.got(p.id) : null,
         reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
     };
+  }
+  // Qui juge : tout le monde sauf le chanteur (ou lui-même s'il joue seul).
+  voters() { const o = this.online().filter(x => x.id !== this.round.singer); return o.length ? o : this.online(); }
+  phase(name, ms, alive) {
+    const r = this.round;
+    if (!alive() || r.skipped) return Promise.resolve();
+    this.state = name; r.span = ms; r.endsAt = Date.now() + ms / SPEED;
+    return new Promise(done => { r.finish = done; r.timer = setTimeout(done, ms / SPEED); this.sync(); }).then(() => clearTimeout(r.timer));
+  }
+  // Termine les paroles : la musique se coupe, le chanteur continue, le son reprend au même endroit et les autres votent.
+  async singRound(track, preview, alive) {
+    const on = this.online();
+    if (!on.length) { await wait(1000); return false; }
+    this.turn = (this.turn || 0) + 1;
+    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, singer: on[this.turn % on.length].id, cut: 11 + rnd(6), votes: new Map(), q: { ask: '', answer: track.title } };
+    if (this.settings.clip) findClip(track).then(id => { r.clip = id; });
+    await this.phase('prepare', 5000, alive);
+    await this.phase('play', r.cut * 1000 + 700, alive);
+    await this.phase('sing', this.settings.seconds * 1000, alive);
+    await this.phase('check', 20000, alive);
+    if (!alive()) return false;
+    const yes = [...r.votes.values()].filter(Boolean).length;
+    r.ok = !r.skipped && r.votes.size > 0 && yes * 2 >= r.votes.size; // égalité : on est sympa, c'est bon
+    const w = this.players.find(p => p.id === r.singer);
+    if (r.ok && w) { w.wins++; r.winner = w.id; }
+    return true;
+  }
+  vote(p, v) {
+    const r = this.round;
+    if (this.state !== 'check' || !r.singer || r.votes.has(p.id) || typeof v !== 'boolean' || !this.voters().includes(p)) return;
+    r.votes.set(p.id, v);
+    if (this.voters().every(x => r.votes.has(x.id))) r.finish(); else this.sync();
   }
   got(id) { return [...(this.round.found.get(id) || [])]; }
   sync() { this.touched = Date.now(); for (const p of this.players) this.send(p, this.view(p)); }
@@ -253,6 +287,7 @@ class Room {
   }
 
   async playRound(track, preview, pool, single, alive) {
+    if (this.settings.game === 'paroles') return (await this.singRound(track, preview, alive)) && this.reveal();
     const expert = this.settings.game === 'expert';
     const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null };
     if (expert) {
@@ -271,12 +306,16 @@ class Room {
     await new Promise(done => { r.finish = done; r.timer = setTimeout(done, r.endsAt - Date.now()); this.sync(); });
     clearTimeout(r.timer);
     if (!alive()) return;
-    this.state = 'reveal';
     if (r.right.length) {
       const best = r.right.sort((a, b) => a.ms - b.ms)[0];
       const w = this.players.find(p => p.id === best.id);
       if (w) { w.wins++; r.winner = w.id; r.winMs = best.ms; }
     }
+    return this.reveal();
+  }
+  async reveal() {
+    const r = this.round;
+    this.state = 'reveal';
     r.picking = !!r.winner && this.online().some(p => p.id !== r.winner);
     const picked = new Promise(ok => { r.picked = ok; });
     const skipped = new Promise(ok => { r.skip = ok; });
@@ -288,7 +327,7 @@ class Room {
 
   answer(p, m) {
     const r = this.round;
-    if (this.state !== 'play' || !r || r.out.has(p.id) || r.right.some(x => x.id === p.id)) return;
+    if (this.state !== 'play' || !r || r.singer || r.out.has(p.id) || r.right.some(x => x.id === p.id)) return;
     if (r.need) return this.expert(p, String(m.v || '').slice(0, 80), Number(m.ms));
     const good = r.q.options ? m.v === r.q.answer : says(String(m.v || '').slice(0, 80), r.q.answer);
     if (!good) {
@@ -339,7 +378,7 @@ class Room {
     if (THEMES.some(t => t.id === s.theme)) c.theme = s.theme;
     if (s.artist && Number.isInteger(s.artist.id)) c.artist = { id: s.artist.id, name: String(s.artist.name).slice(0, 60) };
     if ([5, 10, 15, 20, 30].includes(s.count)) c.count = s.count;
-    if (TIMES[s.game] && s.game !== c.game) { c.game = s.game; c.seconds = s.game === 'expert' ? 30 : 20; }
+    if (Object.hasOwn(TIMES, s.game) && s.game !== c.game) { c.game = s.game; c.seconds = USUAL[s.game]; }
     if (TIMES[c.game].includes(s.seconds)) c.seconds = s.seconds;
     if (typeof s.clip === 'boolean') c.clip = s.clip;
     if (['mix', 'choix', 'trous'].includes(s.mode)) c.mode = s.mode;
@@ -399,6 +438,9 @@ wss.on('connection', ws => {
     else if (m.t === 'start' && boss) room.start().catch(e => { console.error(e); room.stop(); });
     else if (m.t === 'stop' && boss) room.stop();
     else if (m.t === 'next' && boss && room.state === 'reveal') room.round.skip();
+    else if (m.t === 'next' && boss && room.round && room.round.singer) { room.round.skipped = true; room.round.finish(); }
+    else if (m.t === 'done' && room.state === 'sing' && room.round.singer === me.id) room.round.finish();
+    else if (m.t === 'vote') room.vote(me, m.v);
     else if (m.t === 'leave') ws.close();
     else if (m.t === 'search' && boss) {
       const q = String(m.q || '').trim().slice(0, 40);
@@ -414,7 +456,10 @@ wss.on('connection', ws => {
       me.ws = null;
       if (room.state === 'lobby') { const r = room, p = me; setTimeout(() => { if (!p.ws && r.state === 'lobby') { r.players = r.players.filter(x => x !== p); r.sync(); } }, 45000); }
       const r = room.round;
-      if (room.state === 'play' && r && r.need) { if (room.online().length && room.online().every(x => room.got(x.id).length === r.need.length)) r.finish(); }
+      if (r && r.singer && ['prepare', 'play', 'sing', 'check'].includes(room.state)) {
+        if (r.singer === me.id) { r.skipped = true; r.finish(); } // le chanteur est parti
+        else if (room.state === 'check' && r.votes.size && room.voters().every(x => r.votes.has(x.id))) r.finish();
+      } else if (room.state === 'play' && r && r.need) { if (room.online().length && room.online().every(x => room.got(x.id).length === r.need.length)) r.finish(); }
       else if (room.state === 'play' && r && !r.right.length && room.online().length && room.online().every(x => r.out.has(x.id))) r.finish();
       room.sync();
     }
