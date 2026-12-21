@@ -189,8 +189,15 @@ let earsPausedUntil = 0;
 const bare = w => String(w || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
 
 // Cherche une phrase de 4 à 9 mots qui commence tôt, après une respiration, et finit sur une autre respiration.
-function choosePhrase(words) {
+// Mots sur lesquels une phrase ne finit pas (« n'avez », « de »...), et bruits qui ne sont pas des paroles.
+const WEAK = new Set("le la les l de des du d un une et ou où mais que qu qui dont dans sur sous pour par avec sans chez à au aux en ce ces cette mon ma mes ton ta tes son sa ses notre nos votre vos leur leurs je j tu il elle on nous vous ils elles me te se ne si comme est es suis sont ai as a ont avez avons était quand car très plus the a an of to in on and or but my your his her their i you he she we they is are was with for at that this".split(' '));
+const NOISE = /^(aïe|ay+|ah+|oh+|eh+|hey+|ouh+|hein|yeah+|yah|ouais|woah+|wouh+|hum+|mmh*|hmm*|ok|na+|la+|skrt|brr+|pah+|sheesh|gang)$/;
+const weak = t => WEAK.has(t) || /^(n'|j'|l'|d'|m'|t'|s'|c'|qu')(ai|as|a|avez|avons|ont|est|es|étais|était|y|en|il|elle|on|un|une)$/.test(t);
+function choosePhrase(words, segments = []) {
   const w = words.map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t && x.b >= x.a);
+  // Les segments de l'IA correspondent à peu près aux lignes de la chanson.
+  const starts = segments.map(x => Number(x.start)), ends = segments.map(x => Number(x.end));
+  const near = (list, v) => list.some(x => Math.abs(x - v) < 0.25);
   let best = null, top = -Infinity;
   for (let i = 3; i < w.length; i++) {
     const before = w[i].a - w[i - 1].b;
@@ -198,14 +205,15 @@ function choosePhrase(words) {
     for (let j = i + 3; j < Math.min(i + 9, w.length - 1); j++) {
       const last = w[j].b - w[i].a, after = w[j + 1].a - w[j].b;
       if (last < 1 || last > 6 || w[j].b > 24) continue;
-      if (w[i].t.length < 2 || w[j].t.length < 3 || w[i].t === w[j].t) continue;
+      if (w[i].t.length < 2 || w[j].t.length < 3 || w[i].t === w[j].t || weak(w[j].t) || NOISE.test(w[i].t) || NOISE.test(w[j].t)) continue;
       let gap = 0; for (let k = i + 1; k <= j; k++) gap = Math.max(gap, w[k].a - w[k - 1].b);
       if (gap > 1.5) continue; // trou au milieu : ce n'est pas une phrase
-      const score = Math.min(before, 0.8) * 3 + Math.min(after, 0.8) * 3 - Math.abs(j - i - 5) * 0.12 - (w[i].a - 4.5) * 0.12;
+      const score = Math.min(before, 0.8) * 3 + Math.min(after, 0.8) * 3 - Math.abs(j - i - 5) * 0.12 - (w[i].a - 4.5) * 0.12
+        + (near(starts, w[i].a) ? 1.6 : 0) + (near(ends, w[j].b) ? 1.6 : 0) - (near(starts, w[j].a) ? 1 : 0);
       if (score > top) { top = score; best = { cut: Math.max(w[i - 1].b, w[i].a - 0.12), first: w[i].t, last: w[j].t, n: j - i + 1 }; }
     }
   }
-  return best;
+  return top > 0.4 ? best : null; // aucune vraie limite de phrase : on préfère changer de morceau
 }
 // Renvoie la phrase, null si on n'entend pas assez de paroles, ou lève une erreur si le service ne répond pas.
 function listen(track, preview, language) {
@@ -218,11 +226,13 @@ function listen(track, preview, language) {
     form.append('model', 'whisper-large-v3');
     form.append('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'word');
+    form.append('timestamp_granularities[]', 'segment');
     form.append('temperature', '0');
     if (language) form.append('language', language);
     const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
     if (!r.ok) { if (r.status === 429) earsPausedUntil = Date.now() + 60000; if (r.status === 401) earsPausedUntil = Date.now() + 36e5; throw new Error('Groq ' + r.status); }
-    const p = choosePhrase((await r.json()).words || []); // seuls deux mots et un nombre sont gardés
+    const heard = await r.json();
+    const p = choosePhrase(heard.words || [], heard.segments || []); // seuls deux mots et un nombre sont gardés
     console.log(`Paroles : ${track.artist} - ${track.title} => ${p ? `coupure à ${p.cut.toFixed(1)} s, ${p.n} mots` : 'pas de phrase nette'}`);
     return p;
   }, 24 * 7);
