@@ -153,6 +153,9 @@ function findClip(track) {
       const t = unescape(v.snippet.title), n = norm(t), ch = norm(v.snippet.channelTitle);
       if (!n.includes(title) || !names.some(a => n.includes(a) || ch.includes(a))) continue;
       if (/\b(lyrics?|paroles|karaok[eé]|cover|reprise|type beat|instru\w*|remix|live|r[eé]action|sped|slowed|8d|planet[e]? rap)\b/i.test(t) && !/\b(live|remix)\b/i.test(track.title)) continue;
+      // Seulement un vrai clip : chaîne de l'artiste, ou « clip officiel » dans le titre. Pas les chaînes « Topic » (image fixe) ni les reposts.
+      const own = names.some(a => ch.includes(a)), official = /clip\s*officiel|official\s*(music\s*)?video/i.test(t);
+      if (/ - topic$/i.test(v.snippet.channelTitle) || (!own && !official) || /\(?\b(audio|visualizer|visuali[sz]er|cover art)\b/i.test(t)) continue;
       const score = 1 + (names.some(a => ch.includes(a)) ? 3 : 0) + (/clip|official|officiel/i.test(t) ? 2 : 0) - (/audio/i.test(t) ? 2 : 0);
       if (score > top) { top = score; best = v.id.videoId; }
     }
