@@ -116,17 +116,29 @@ function got(m) {
 function unlock() { if (au.src) return; au.src = SILENCE; au.play().catch(() => {}); }
 document.addEventListener('pointerdown', unlock, { once: true });
 function play() { blocked = false; au.muted = muted; au.play().catch(e => { if (e.name === 'NotAllowedError') { blocked = true; render(true); } }); }
+// Fin de l'extrait pendant la réponse : il baisse doucement, puis le son du clip prend la suite.
+const clipSay = f => { const i = $('.clip iframe'); if (i) i.contentWindow.postMessage(JSON.stringify({ event: 'command', func: f, args: [] }), 'https://www.youtube-nocookie.com'); };
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // là, ça mettrait le clip en pause
+let handed = 0;
+function handOver() {
+  if (!S || S.state !== 'reveal' || !au.ended || iOS || handed === S.round.n) return;
+  const n = handed = S.round.n;
+  for (const d of [0, 800, 1800, 3000]) setTimeout(() => { if (S && S.state === 'reveal' && S.round.n === n && !muted) clipSay('unMute'); }, d); // le lecteur met un instant à répondre
+}
+au.addEventListener('ended', handOver);
+au.addEventListener('timeupdate', () => { const left = au.duration - au.currentTime; if (S && S.state === 'reveal' && left < 1.5) au.volume = Math.max(0, left / 1.5); });
 au.addEventListener('playing', () => { if (S && S.state === 'play' && !t0) t0 = performance.now(); });
 
 function state(m) {
   const old = S; S = m;
   const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
-  if (fresh) { myPick = null; t0 = 0; blocked = false; }
-  au.loop = true;
-  if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.load(); }
+  if (fresh) { handed = 0; myPick = null; t0 = 0; blocked = false; }
+  if (r) au.loop = m.state !== 'reveal' && r.seconds > 30;
+  if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.volume = 1; au.load(); }
   if (m.state === 'play') { endAt = performance.now() + r.left; if (!old || old.state !== 'play') play(); }
   if (!r) { au.pause(); au.dataset.u = ''; }
   render();
+  if (m.state === 'reveal') handOver();
 }
 
 const disc = (txt, cls = '', p = 0) => `<div class="disc ${cls}" style="--p:${p}"><i></i><b>${txt}</b></div>`;
@@ -183,7 +195,7 @@ function game() {
     : r.need ? `<ul class="need">${chips()}</ul><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="${r.need.includes('artiste') ? 'Titre ou artiste' : 'Titre'}${r.need.includes('album') ? ', ou album' : ''}"><button>Valider</button></form>`
     : `<div class="gap" aria-label="Réponse à trous">${[...r.gap].map(c => c === '_' ? '<u></u>' : esc(c)).join('')}</div><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="Ta réponse"><button>Valider</button></form>`}</div></div>`;
   const mine = v.winner === S.you, others = S.players.filter(p => p.id !== S.you && p.on);
-  return top + `<div class="two game">${v.clip ? `<div class="clip"><iframe title="Clip de ${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip)}?autoplay=1&mute=1&playsinline=1&rel=0&start=35"></iframe></div>` : `<div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div>`}<div class="ask">
+  return top + `<div class="two game">${v.clip ? `<div class="clip"><iframe title="Clip de ${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip)}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&rel=0&start=35"></iframe></div>` : `<div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div>`}<div class="ask">
     <div><h2>${esc(v.title)}</h2><p><strong>${esc(v.artist)}</strong></p><p>${esc(v.album)}${v.year ? ', ' + v.year : ''}</p></div>
     <p class="msg" role="status">${v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.'}${v.malusTo ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
     ${mine && v.picking ? `<strong>À qui tu donnes +1 malus ?</strong><div class="pick">${others.map(p => `<button type="button" data-act="malus" data-v="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
@@ -246,7 +258,7 @@ app.addEventListener('click', async e => {
     case 'start': case 'stop': return send({ t: b.dataset.act });
     case 'ans': if (myPick !== null) return; myPick = +v; send({ t: 'answer', v: S.round.options[v], ms: elapsed() }); app.querySelectorAll('.ans button').forEach(x => { x.disabled = true; }); return;
     case 'malus': return send({ t: 'malus', to: v });
-    case 'mute': muted = !muted; au.muted = muted; mem.set('muted', muted ? '1' : '0'); return render(true);
+    case 'mute': muted = !muted; au.muted = muted; clipSay(muted || !au.ended ? 'mute' : 'unMute'); mem.set('muted', muted ? '1' : '0'); return render(true);
     case 'sound': play(); return render(true);
     case 'game': return send({ t: 'set', game: v });
     case 'clip': return send({ t: 'set', clip: v === '1' });
