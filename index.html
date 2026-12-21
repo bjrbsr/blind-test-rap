@@ -46,6 +46,10 @@ label{font-weight:700;display:grid;gap:6px}
 .ppl li{display:flex;gap:10px;align-items:baseline;padding:9px 0;border-bottom:2px solid var(--soft);font-weight:700}
 .ppl .off{opacity:.45}.ppl em{font-style:normal;font-weight:500;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
 .res{display:flex;gap:12px;align-items:center;text-align:left;width:100%;background:#fff;margin-top:8px;padding:6px 10px}.res img{width:44px;height:44px;border-radius:50%}
+/* modes */
+.modes{display:grid;gap:10px}.modes button{text-align:left;display:grid;gap:2px}.modes strong{font-size:17px}.modes span{font-size:14px;font-weight:500;line-height:1.3}
+.need{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}.need li{border:2px dashed;border-radius:99px;padding:5px 14px;font-weight:700}.need .ok{background:var(--ink);color:#fff;border-style:solid;border-color:var(--ink)}.need .ok::before{content:'✓ '}
+.clip iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px;background:var(--ink)}
 /* manche */
 .game{flex:1;align-content:center}.ask{display:grid;gap:12px;align-content:center}
 .q .disc{width:min(52vw,25dvh,300px)}.q.g .disc{width:min(44vw,20dvh,300px)}
@@ -73,7 +77,7 @@ const $ = s => document.querySelector(s), app = $('#app'), au = $('#au');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mem = { get(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) } catch { return null } }, set(k, v, s) { try { (s ? sessionStorage : localStorage).setItem(k, v) } catch {} }, del(k) { try { sessionStorage.removeItem(k) } catch {} } };
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
-let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, solo = false;
+let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, times = {}, clips = false;
 let muted = mem.get('muted') === '1';
 const invited = /^#[A-Za-z]{4}$/.test(location.hash) ? location.hash.slice(1).toUpperCase() : '';
 
@@ -90,13 +94,15 @@ const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 
 function got(m) {
   if (m.t === 'hello') {
-    themes = m.themes;
+    themes = m.themes; times = m.times; clips = m.clips;
     const key = mem.get('key'), code = mem.get('room');
     if (key && code) send({ t: 'join', code, key, quiet: true }); else if (!S) render();
   } else if (m.t === 'joined') { mem.set('key', m.key, true); mem.set('room', m.code, true); history.replaceState(null, '', '#' + m.code); err = ''; }
   else if (m.t === 'nope') { S = null; mem.del('key'); mem.del('room'); err = m.back ? 'La partie est terminée. Crées-en une nouvelle.' : m.why; au.pause(); render(); }
   else if (m.t === 'progress') { const b = $('.bar b'); if (b) b.style.width = m.x * 100 + '%'; }
   else if (m.t === 'out') { const el = $(`.strip [data-id="${m.id}"]`); if (el) el.classList.add('out'); }
+  else if (m.t === 'got') { if (!S || !S.round) return; const p = S.players.find(x => x.id === m.id); if (p) { p.got = m.n; p.wins = m.wins; } if (m.first) S.first = m.first; patch(); }
+  else if (m.t === 'mine') { S.round.got = m.got; const i = $('#gapin'); if (i) { i.value = ''; i.focus(); } if (navigator.vibrate) navigator.vibrate(30); patch(); }
   else if (m.t === 'wrong') {
     if (navigator.vibrate) navigator.vibrate(80);
     if (S.round.options) { S.round.locked = true; render(); }
@@ -109,13 +115,14 @@ function got(m) {
 /* Un seul lecteur audio, débloqué au premier appui : c'est ce que demandent les iPhone. */
 function unlock() { if (au.src) return; au.src = SILENCE; au.play().catch(() => {}); }
 document.addEventListener('pointerdown', unlock, { once: true });
-function play() { blocked = false; au.muted = muted; au.play().catch(e => { if (e.name === 'NotAllowedError') { blocked = true; render(); } }); }
+function play() { blocked = false; au.muted = muted; au.play().catch(e => { if (e.name === 'NotAllowedError') { blocked = true; render(true); } }); }
 au.addEventListener('playing', () => { if (S && S.state === 'play' && !t0) t0 = performance.now(); });
 
 function state(m) {
   const old = S; S = m;
   const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
   if (fresh) { myPick = null; t0 = 0; blocked = false; }
+  au.loop = true;
   if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.load(); }
   if (m.state === 'play') { endAt = performance.now() + r.left; if (!old || old.state !== 'play') play(); }
   if (!r) { au.pause(); au.dataset.u = ''; }
@@ -130,6 +137,14 @@ const results = () => !found ? '' : found.list.length ? found.list.map((a, i) =>
 const ranking = () => [...S.players].sort((a, b) => b.wins - a.wins || a.malus - b.malus);
 const people = (list, score) => `<ul class="ppl">${list.map(p => `<li class="${p.on ? '' : 'off'}">${esc(p.name)}${p.id === S.you ? ' (toi)' : ''}<em>${score ? `${pl(p.wins, 'point')}, ${pl(p.malus, 'malus')}` : p.id === S.host ? 'chef de partie' : p.on ? '' : 'déconnecté'}</em></li>`).join('')}</ul>`;
 
+const LABEL = { titre: 'Titre', artiste: 'Artiste', album: 'Album, 2 points' };
+const strip = () => { const r = S.round; return ranking().filter(p => p.on || p.wins).map(p => `<span data-id="${p.id}" class="${p.id === S.you ? 'me' : ''} ${p.out && !r.reveal ? 'out' : ''}">${esc(p.name)} ${p.wins}${p.malus ? ` · ${p.malus} malus` : ''}${r.need && !r.reveal && p.got ? ` · ${p.got}/${r.need.length}` : ''}</span>`).join(''); };
+const chips = () => S.round.need.map(k => `<li class="${S.round.got.includes(k) ? 'ok' : ''}">${LABEL[k]}</li>`).join('');
+function patch() { // met à jour les scores sans toucher au champ, pour garder le clavier ouvert
+  const a = $('.strip'), b = $('.need'); if (a) a.innerHTML = strip(); if (!b) return;
+  b.innerHTML = chips();
+  if (S.round.got.length === S.round.need.length) { $('.ask h2').textContent = 'Tout trouvé !'; app.querySelectorAll('.ans button,.ans input').forEach(x => { x.disabled = true; }); }
+}
 function home() {
   return `<div class="two home"><div>${disc('?', 'spin', 1)}</div><form id="hf" autocomplete="off">
     <h1>Blind test rap</h1><p>Chacun sur son téléphone. Le plus rapide gagne le point et donne un malus.</p>
@@ -146,28 +161,34 @@ function lobby() {
   ${S.message ? `<p class="msg" role="alert">${esc(S.message)}</p>` : ''}
   ${boss ? `<div class="two lob"><section class="opts"><h2>Choisis le thème</h2><div class="themes">${themes.map(t => `<button type="button" data-act="theme" data-v="${t.id}" style="--t:${t.color}" class="${t.id === s.theme ? 'on' : ''}" aria-pressed="${t.id === s.theme}"><strong>${esc(t.name)}</strong><span>${esc(t.custom && s.artist ? s.artist.name : t.sub)}</span></button>`).join('')}</div>
     ${th.custom ? `<label>Quel artiste ?<input id="q" autocomplete="off" placeholder="${s.artist ? esc(s.artist.name) : 'Ninho, Booba...'}"></label><div id="found">${results()}</div>` : ''}</section>
-    <section class="opts"><h2>Réglages</h2>
+    <section class="opts"><h2>Mode de jeu</h2>
+    <div class="modes">${[['rapide', 'Rapide', 'Une question par musique, le plus rapide gagne.'], ['expert', 'Sans aide', 'Trouve le titre et l\'artiste de tête. Bonus album de temps en temps.']].map(([v, t, d]) => `<button type="button" data-act="game" data-v="${v}" class="${s.game === v ? 'on' : ''}" aria-pressed="${s.game === v}"><strong>${t}</strong><span>${d}</span></button>`).join('')}</div>
+    <h2>Réglages</h2>
     <div><p>Nombre de musiques</p><div class="row">${[5, 10, 15, 20, 30].map(n => btn('count', n, n, s.count === n)).join('')}</div></div>
-    <div><p>Temps par musique</p><div class="row">${[10, 15, 20, 28].map(n => btn('seconds', n, n + ' s', s.seconds === n)).join('')}</div></div>
-    <div><p>Questions</p><div class="row">${[['mix', 'Mélange'], ['choix', '4 choix'], ['trous', 'À trous']].map(([v, t]) => btn('mode', v, t, s.mode === v)).join('')}</div></div>
+    <div><p>Temps par musique</p><div class="row">${times[s.game].map(n => btn('seconds', n, n + ' s', s.seconds === n)).join('')}</div></div>
+    ${clips ? `<div><p>Clip à la réponse</p><div class="row">${btn('clip', '1', 'Oui', s.clip)}${btn('clip', '0', 'Non', !s.clip)}</div></div>` : ''}
+    ${s.game === 'expert' ? '' : `<div><p>Questions</p><div class="row">${[['mix', 'Mélange'], ['choix', '4 choix'], ['trous', 'À trous']].map(([v, t]) => btn('mode', v, t, s.mode === v)).join('')}</div></div>`}
     <button type="button" class="main" data-act="start" ${ready ? '' : 'disabled'}>${ready ? 'Lancer la partie' : 'Choisis un artiste'}</button>
     <h2>${pl(S.players.length, 'joueur')}</h2>${people(S.players)}</section></div>`
-  : `<div class="two"><div>${disc(s.count, 'spin', 1)}</div><section class="opts"><h2>${esc(th.custom && s.artist ? 'Spécial ' + s.artist.name : th.name)}</h2><p>${s.count} musiques, ${s.seconds} secondes chacune. ${esc(nameOf(S.host))} choisit et lance la partie.</p>${people(S.players)}</section></div>`}`;
+  : `<div class="two"><div>${disc(s.count, 'spin', 1)}</div><section class="opts"><h2>${esc(th.custom && s.artist ? 'Spécial ' + s.artist.name : th.name)}</h2><p>Mode ${s.game === 'expert' ? 'sans aide' : 'rapide'}, ${s.count} musiques, ${s.seconds} secondes chacune. ${esc(nameOf(S.host))} choisit et lance la partie.</p>${people(S.players)}</section></div>`}`;
 }
 function game() {
   const r = S.round, v = r.reveal, boss = S.host === S.you;
   const top = `<div class="row"><strong>Musique ${r.n} sur ${r.total}</strong><div class="row push"><button type="button" class="small" data-act="mute">${muted ? 'Son coupé' : 'Son activé'}</button>${boss ? '<button type="button" class="small" data-act="stop">Arrêter</button>' : ''}</div></div>
-  <div class="strip">${ranking().filter(p => p.on || p.wins).map(p => `<span data-id="${p.id}" class="${p.id === S.you ? 'me' : ''} ${p.out && !v ? 'out' : ''}">${esc(p.name)} ${p.wins}${p.malus ? ` · ${p.malus} malus` : ''}</span>`).join('')}</div>`;
-  if (S.state === 'prepare') return top + `<div class="two game"><div>${disc('...')}</div><div class="ask"><h2>Prépare-toi</h2><p>${r.options ? 'Quatre choix, un seul essai.' : 'Réponse à écrire, essais illimités.'}</p></div></div>`;
+  <div class="strip">${strip()}</div>`;
+  if (S.state === 'prepare') return top + `<div class="two game"><div>${disc('...')}</div><div class="ask"><h2>Prépare-toi</h2><p>${r.need ? (r.need.includes('album') ? 'Bonus : l\'album rapporte 2 points.' : 'Écris tout ce que tu reconnais.') : r.options ? 'Quatre choix, un seul essai.' : 'Réponse à écrire, essais illimités.'}</p></div></div>`;
   if (!v) return top + `<div class="two game q ${r.options ? '' : 'g'}"><div>${disc('', 'spin')}</div><div class="ask"><h2>${r.locked ? 'Raté, attends la suite' : esc(r.ask)}</h2>
     ${blocked ? '<button type="button" class="main" data-act="sound">Appuie pour lancer le son</button>' : ''}
     ${r.options ? `<div class="ans">${r.options.map((o, i) => `<button type="button" data-act="ans" data-v="${i}" class="${myPick === i && r.locked ? 'bad' : ''}" ${r.locked || myPick !== null ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>`
+    : r.need ? `<ul class="need">${chips()}</ul><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="${r.need.includes('artiste') ? 'Titre ou artiste' : 'Titre'}${r.need.includes('album') ? ', ou album' : ''}"><button>Valider</button></form>`
     : `<div class="gap" aria-label="Réponse à trous">${[...r.gap].map(c => c === '_' ? '<u></u>' : esc(c)).join('')}</div><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="Ta réponse"><button>Valider</button></form>`}</div></div>`;
   const mine = v.winner === S.you, others = S.players.filter(p => p.id !== S.you && p.on);
-  return top + `<div class="two game"><div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div><div class="ask">
+  return top + `<div class="two game">${v.clip ? `<div class="clip"><iframe title="Clip de ${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip)}?autoplay=1&mute=1&playsinline=1&rel=0&start=35"></iframe></div>` : `<div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div>`}<div class="ask">
     <div><h2>${esc(v.title)}</h2><p><strong>${esc(v.artist)}</strong></p><p>${esc(v.album)}${v.year ? ', ' + v.year : ''}</p></div>
-    <p class="msg" role="status">${v.winner ? `${mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : 'Personne n\'a trouvé.'}${v.malusTo ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
+    <p class="msg" role="status">${v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.'}${v.malusTo ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
     ${mine && v.picking ? `<strong>À qui tu donnes +1 malus ?</strong><div class="pick">${others.map(p => `<button type="button" data-act="malus" data-v="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+    ${r.need ? `<ul class="need">${chips()}</ul>` : ''}
+    ${boss && (!mine || !v.picking) ? '<button type="button" data-act="next">Musique suivante</button>' : ''}
     ${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener" style="color:inherit">Écouter sur Deezer</a>` : ''}</div></div>`;
 }
 function end() {
@@ -175,7 +196,13 @@ function end() {
   return `<div class="two game"><div>${disc(top.wins, 'spin', 1)}</div><div class="ask"><h1 style="font-size:clamp(34px,10vw,60px)">${!top.wins ? 'Zéro partout' : tie && S.players.length > 1 ? 'Égalité !' : top.id === S.you ? 'Tu gagnes !' : esc(top.name) + ' gagne !'}</h1>${people(r, true)}
   ${boss ? '<button type="button" class="main" data-act="start">Rejouer ce thème</button><button type="button" data-act="stop">Changer de thème</button>' : `<p>${esc(nameOf(S.host))} peut relancer une partie.</p>`}</div></div>`;
 }
-function render() {
+function render(force) {
+  if (!force && S && S.state === 'play' && screen === 'play' + S.round.n && $('#gapin') && S.round.need) return patch();
+  if (S && S.state === 'reveal' && screen === 'reveal' + S.round.n && $('.clip')) { // ne pas recharger le clip en cours
+    const t = document.createElement('div'); t.innerHTML = game();
+    for (const q of ['.row', '.strip', '.ask']) app.querySelector(q).replaceWith(t.querySelector(q));
+    return;
+  }
   const keep = {}, focus = document.activeElement && document.activeElement.id;
   app.querySelectorAll('input').forEach(i => { keep[i.id] = i.value; });
   const key = !S ? 'home' : S.state + (S.round ? S.round.n : '');
@@ -219,8 +246,11 @@ app.addEventListener('click', async e => {
     case 'start': case 'stop': return send({ t: b.dataset.act });
     case 'ans': if (myPick !== null) return; myPick = +v; send({ t: 'answer', v: S.round.options[v], ms: elapsed() }); app.querySelectorAll('.ans button').forEach(x => { x.disabled = true; }); return;
     case 'malus': return send({ t: 'malus', to: v });
-    case 'mute': muted = !muted; au.muted = muted; mem.set('muted', muted ? '1' : '0'); return render();
-    case 'sound': play(); return render();
+    case 'mute': muted = !muted; au.muted = muted; mem.set('muted', muted ? '1' : '0'); return render(true);
+    case 'sound': play(); return render(true);
+    case 'game': return send({ t: 'set', game: v });
+    case 'clip': return send({ t: 'set', clip: v === '1' });
+    case 'next': b.disabled = true; return send({ t: 'next' });
     case 'leave': send({ t: 'leave' }); mem.del('key'); mem.del('room'); location.hash = ''; return location.reload();
     case 'invite': {
       const url = location.origin + '/#' + S.code;

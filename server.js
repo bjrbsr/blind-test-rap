@@ -9,7 +9,10 @@ const { THEMES, buildPool, norm } = require('./themes.js');
 const PORT = process.env.PORT || 3000;
 const API = process.env.DEEZER_API || 'https://api.deezer.com';
 const SPEED = Number(process.env.SPEED || 1); // sert aux tests
-const T = { prepare: 3500, reveal: 7000, pick: 12000, grace: 350 };
+const YT = process.env.YOUTUBE_KEY || ''; // facultatif : affiche le clip à la réponse
+const YT_API = process.env.YOUTUBE_API || 'https://www.googleapis.com/youtube/v3';
+const T = { prepare: 3500, reveal: 7000, clip: 15000, pick: 15000, grace: 350 };
+const TIMES = { rapide: [10, 15, 20, 28], expert: [20, 30, 45, 60] };
 const MAX_PLAYERS = 12;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wait = ms => sleep(ms / SPEED);
@@ -129,6 +132,34 @@ function near(a, b) { // une faute de frappe tolérée sur les réponses longues
   return Math.max(a.length, b.length) - i - j <= 1;
 }
 
+// Autres façons d'écrire un nom ou un titre : surnoms, et version sans les parenthèses.
+const ALIAS = { gims: ['maitre gims'], suprementm: ['ntm'], thenotoriousbig: ['biggie', 'notorious big'], '2pac': ['tupac'], disiz: ['disiz la peste'], bigfloetoli: ['bigflo oli'], djadjaetdinaz: ['djadja dinaz'], psy4delarime: ['psy 4', 'psy4'], iam: ['i am'] };
+const forms = s => { const short = s.replace(/\s*[([].*?[)\]]/g, '').trim(); return [s, ...(norm(short).length > 1 ? [short] : []), ...(ALIAS[norm(s)] || [])]; };
+const says = (v, target) => forms(target).some(f => near(v, f));
+const inside = (v, target) => forms(target).some(f => norm(f).length >= 4 && norm(v).includes(norm(f))); // "PNL deux frères" d'un coup
+
+/* ---------- Clips YouTube (100 recherches gratuites par jour) ---------- */
+let clipsPausedUntil = 0;
+const unescape = s => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+function findClip(track) {
+  if (!YT || Date.now() < clipsPausedUntil) return Promise.resolve(null);
+  return cached('y' + track.id, async () => {
+    const q = new URLSearchParams({ part: 'snippet', type: 'video', maxResults: '8', videoEmbeddable: 'true', regionCode: 'FR', q: `${track.artist} ${track.title} clip officiel`, key: YT });
+    const r = await fetch(`${YT_API}/search?${q}`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) { if (r.status === 403 || r.status === 429) clipsPausedUntil = Date.now() + 36e5; throw new Error('YouTube ' + r.status); }
+    const title = norm(forms(track.title)[1] || track.title), names = track.names.map(norm);
+    let best = null, top = 0;
+    for (const v of (await r.json()).items || []) {
+      const t = unescape(v.snippet.title), n = norm(t), ch = norm(v.snippet.channelTitle);
+      if (!n.includes(title) || !names.some(a => n.includes(a) || ch.includes(a))) continue;
+      if (/\b(lyrics?|paroles|karaok[eé]|cover|reprise|type beat|instru\w*|remix|live|r[eé]action|sped|slowed|8d|planet[e]? rap)\b/i.test(t) && !/\b(live|remix)\b/i.test(track.title)) continue;
+      const score = 1 + (names.some(a => ch.includes(a)) ? 3 : 0) + (/clip|official|officiel/i.test(t) ? 2 : 0) - (/audio/i.test(t) ? 2 : 0);
+      if (score > top) { top = score; best = v.id.videoId; }
+    }
+    return /^[\w-]{11}$/.test(best || '') ? best : null;
+  }, 24 * 7).catch(e => { console.log(e.message); return null; });
+}
+
 /* ---------- Salons ---------- */
 const rooms = new Map();
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -137,7 +168,7 @@ function newCode() { let c; do c = Array.from({ length: 4 }, () => LETTERS[rnd(L
 class Room {
   constructor() {
     this.code = newCode(); this.players = []; this.state = 'lobby'; this.run = 0;
-    this.settings = { theme: 'fr1520', artist: null, count: 10, seconds: 20, mode: 'mix' };
+    this.settings = { theme: 'fr1520', artist: null, count: 10, seconds: 20, mode: 'mix', game: 'rapide', clip: true };
     this.recent = []; this.touched = Date.now(); this.message = '';
     rooms.set(this.code, this);
   }
@@ -150,14 +181,16 @@ class Room {
     return {
       t: 'state', code: this.code, you: p.id, host: this.host, state: this.state, settings: this.settings, message: this.message,
       progress: this.progress || 0,
-      players: this.players.map(x => ({ id: x.id, name: x.name, wins: x.wins, malus: x.malus, on: !!x.ws, out: !!(r && r.out.has(x.id)) })),
+      players: this.players.map(x => ({ id: x.id, name: x.name, wins: x.wins, malus: x.malus, on: !!x.ws, out: !!(r && r.out.has(x.id)), got: r && r.need && this.state !== 'prepare' ? this.got(x.id).length : null })),
       round: r && this.state !== 'lobby' ? {
         n: this.n, total: this.total, ask: r.q.ask, options: r.q.options, gap: r.q.gap, preview: r.preview,
         left: this.state === 'play' ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, locked: r.out.has(p.id),
-        reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
+        need: r.need, got: r.need ? this.got(p.id) : null,
+        reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
     };
   }
+  got(id) { return [...(this.round.found.get(id) || [])]; }
   sync() { this.touched = Date.now(); for (const p of this.players) this.send(p, this.view(p)); }
 
   async start() {
@@ -199,8 +232,16 @@ class Room {
   }
 
   async playRound(track, preview, pool, single, alive) {
-    const q = makeQuestion(track, pool, this.settings.mode, single);
-    const r = this.round = { track, preview, q, out: new Set(), right: [], winner: null, malusTo: null };
+    const expert = this.settings.game === 'expert';
+    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null };
+    if (expert) {
+      const alb = norm(track.album), len = alb.length;
+      const bonus = len >= 3 && len <= 32 && alb !== norm(track.title) && !alb.includes(norm(track.title)) && rnd(3) === 0; // environ une musique sur trois
+      r.need = [...(single ? [] : ['artiste']), 'titre', ...(bonus ? ['album'] : [])];
+      r.found = new Map();
+      r.q = { ask: bonus ? 'Bonus album !' : single ? 'Quel est le titre ?' : 'Titre et artiste ?', answer: track.title };
+    } else r.q = makeQuestion(track, pool, this.settings.mode, single);
+    if (this.settings.clip) findClip(track).then(id => { r.clip = id; });
     this.state = 'prepare'; this.sync();
     await wait(T.prepare);
     if (!alive()) return;
@@ -217,16 +258,18 @@ class Room {
     }
     r.picking = !!r.winner && this.online().some(p => p.id !== r.winner);
     const picked = new Promise(ok => { r.picked = ok; });
+    const skipped = new Promise(ok => { r.skip = ok; });
+    const show = this.settings.clip && r.clip ? T.clip : T.reveal;
     this.sync();
-    if (r.picking) await Promise.race([Promise.all([picked, wait(T.reveal)]), wait(T.pick)]);
-    else await wait(T.reveal);
+    await Promise.race([skipped, r.picking ? Promise.race([Promise.all([picked, wait(show)]), wait(T.pick)]) : wait(show)]);
     r.picking = false;
   }
 
   answer(p, m) {
     const r = this.round;
     if (this.state !== 'play' || !r || r.out.has(p.id) || r.right.some(x => x.id === p.id)) return;
-    const good = r.q.options ? m.v === r.q.answer : near(String(m.v || '').slice(0, 80), r.q.answer);
+    if (r.need) return this.expert(p, String(m.v || '').slice(0, 80), Number(m.ms));
+    const good = r.q.options ? m.v === r.q.answer : says(String(m.v || '').slice(0, 80), r.q.answer);
     if (!good) {
       if (r.q.options) { // choix multiples : un seul essai. À trous : essais illimités.
         r.out.add(p.id); this.cast({ t: 'out', id: p.id });
@@ -240,6 +283,26 @@ class Room {
     r.right.push({ id: p.id, ms: Math.round(ms) });
     this.send(p, { t: 'right' });
     if (r.right.length === 1) setTimeout(r.finish, T.grace);
+  }
+  // Partir de rien : 1 point le titre, 1 point l'artiste, 2 points l'album bonus,
+  // +1 point et le malus pour le premier qui a le titre et l'artiste.
+  expert(p, v, said) {
+    const r = this.round, mine = r.found.get(p.id) || new Set();
+    const target = { titre: [r.track.title], artiste: r.track.names, album: [r.track.album] };
+    const left = r.need.filter(k => !mine.has(k));
+    let hits = left.filter(k => target[k].some(x => says(v, x)));
+    if (!hits.length) hits = left.filter(k => target[k].some(x => inside(v, x)));
+    if (!hits.length) return this.send(p, { t: 'wrong' });
+    for (const k of hits) { mine.add(k); p.wins += k === 'album' ? 2 : 1; }
+    r.found.set(p.id, mine);
+    const base = r.need.filter(k => k !== 'album');
+    if (!r.winner && base.every(k => mine.has(k))) {
+      const real = Date.now() - r.startedAt;
+      r.winner = p.id; r.winMs = Number.isFinite(said) ? Math.min(real, Math.max(said, real - 1500, 0)) : real; p.wins++;
+    }
+    this.cast({ t: 'got', id: p.id, n: mine.size, wins: p.wins, first: r.winner });
+    this.send(p, { t: 'mine', got: [...mine] });
+    if (this.online().every(x => this.got(x.id).length === r.need.length)) setTimeout(r.finish, T.grace);
   }
   malus(p, to) {
     const r = this.round;
@@ -255,7 +318,9 @@ class Room {
     if (THEMES.some(t => t.id === s.theme)) c.theme = s.theme;
     if (s.artist && Number.isInteger(s.artist.id)) c.artist = { id: s.artist.id, name: String(s.artist.name).slice(0, 60) };
     if ([5, 10, 15, 20, 30].includes(s.count)) c.count = s.count;
-    if ([10, 15, 20, 28].includes(s.seconds)) c.seconds = s.seconds;
+    if (TIMES[s.game] && s.game !== c.game) { c.game = s.game; c.seconds = s.game === 'expert' ? 30 : 20; }
+    if (TIMES[c.game].includes(s.seconds)) c.seconds = s.seconds;
+    if (typeof s.clip === 'boolean') c.clip = s.clip;
     if (['mix', 'choix', 'trous'].includes(s.mode)) c.mode = s.mode;
     this.message = ''; this.sync();
   }
@@ -280,7 +345,7 @@ wss.on('connection', ws => {
   ws.on('error', () => {});
   const refill = setInterval(() => { budget = Math.min(40, budget + 10); }, 1000);
   const say = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
-  say({ t: 'hello', themes: themesOut });
+  say({ t: 'hello', themes: themesOut, times: TIMES, clips: !!YT });
   ws.on('message', async raw => {
     if (--budget < 0) return;
     let m; try { m = JSON.parse(raw); } catch { return; }
@@ -312,6 +377,7 @@ wss.on('connection', ws => {
     else if (m.t === 'set' && boss) room.set(m);
     else if (m.t === 'start' && boss) room.start().catch(e => { console.error(e); room.stop(); });
     else if (m.t === 'stop' && boss) room.stop();
+    else if (m.t === 'next' && boss && room.state === 'reveal') room.round.skip();
     else if (m.t === 'leave') ws.close();
     else if (m.t === 'search' && boss) {
       const q = String(m.q || '').trim().slice(0, 40);
@@ -327,7 +393,8 @@ wss.on('connection', ws => {
       me.ws = null;
       if (room.state === 'lobby') { const r = room, p = me; setTimeout(() => { if (!p.ws && r.state === 'lobby') { r.players = r.players.filter(x => x !== p); r.sync(); } }, 45000); }
       const r = room.round;
-      if (room.state === 'play' && r && !r.right.length && room.online().length && room.online().every(x => r.out.has(x.id))) r.finish();
+      if (room.state === 'play' && r && r.need) { if (room.online().length && room.online().every(x => room.got(x.id).length === r.need.length)) r.finish(); }
+      else if (room.state === 'play' && r && !r.right.length && room.online().length && room.online().every(x => r.out.has(x.id))) r.finish();
       room.sync();
     }
   });
