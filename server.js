@@ -159,7 +159,7 @@ function ownChannel(channel, names) {
     return /^(officielle|officiel|official|vevo|tv|music|musique|chaine|channel|rappeur|\d{2,3})*$/.test(ch.slice(0, at) + ch.slice(at + a.length));
   }));
 }
-function findClip(track) {
+function findClip(track, seconds) {
   if (!YT || Date.now() < clipsPausedUntil) return Promise.resolve(null);
   return cached('y' + track.id, async () => {
     const items = await youtube('search', { part: 'snippet', type: 'video', maxResults: '15', videoEmbeddable: 'true', regionCode: 'FR', q: `${track.artist} ${track.title} clip officiel` });
@@ -171,14 +171,19 @@ function findClip(track) {
       if (/\b(audio|visuali[sz]er|cover|lyrics?|paroles|karaok[eé]|reprise|type beat|instru\w*|remix|live|r[eé]action|making[ -]of|teaser|extrait|trailer|sped|slowed|8d|freestyle|planet[e]? rap)\b/i.test(t) && !/\b(live|remix|freestyle)\b/i.test(track.title)) continue;
       good.push({ id: v.id.videoId, by: v.snippet.channelId, label: `${t} | ${channel}`, score: /clip|official|officiel/i.test(t) ? 2 : 1 });
     }
+    if (good.length) {
+      const long = await youtube('videos', { part: 'contentDetails', id: good.map(g => g.id).join(',') });
+      for (const v of long) { const m = v.contentDetails.duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/), g = good.find(x => x.id === v.id); if (m && g) g.long = (m[1] || 0) * 3600 + (m[2] || 0) * 60 + Number(m[3] || 0); }
+      for (const g of good) if (seconds && g.long) { g.gap = g.long - seconds; if (Math.abs(g.gap) <= 3) g.score += 3; else if (g.gap < -20) g.score -= 3; }
+    }
     if (good.length) { // une copie peut prendre le nom de l'artiste, pas ses abonnés
       const stats = await youtube('channels', { part: 'statistics', id: [...new Set(good.map(g => g.by))].join(',') });
       const subs = Object.fromEntries(stats.map(c => [c.id, Number(c.statistics.subscriberCount) || 0]));
       for (const g of good) g.subs = subs[g.by] || 0;
     }
     const best = good.filter(g => g.subs >= MIN_SUBS && /^[\w-]{11}$/.test(g.id)).sort((a, b) => b.score - a.score || b.subs - a.subs)[0];
-    console.log(`Clip : ${track.artist} - ${track.title} => ${best ? `${best.label} (${best.subs} abonnés)` : 'aucun, pochette'}`);
-    return best ? best.id : null;
+    console.log(`Clip : ${track.artist} - ${track.title} => ${best ? `${best.label} (${best.subs} abonnés, écart ${best.gap} s)` : 'aucun, pochette'}`);
+    return best ? { id: best.id, exact: best.gap !== undefined && Math.abs(best.gap) <= 3 } : null;
   }, 24 * 7).catch(e => { console.log(e.message); return null; });
 }
 
@@ -274,10 +279,11 @@ async function timedLines(track, seconds) {
     .sort((a, b) => Math.abs(a.duration - seconds) - Math.abs(b.duration - seconds))[0];
   return fit ? parseLines(fit.syncedLyrics) : null;
 }
+// Écoute l'extrait et le situe dans la chanson : { lines, heard, d } (d = début de l'extrait), ou null si ce n'est pas sûr.
 // Renvoie la ligne à chanter, null si les paroles ou le calage ne sont pas sûrs, ou lève une erreur si un service ne répond pas.
-function listen(track, now, language) {
+function locate(track, now, language) {
   if (Date.now() < earsPausedUntil) return Promise.reject(new Error('Écoute en pause'));
-  return cached('p' + track.id, async () => {
+  return cached('w' + track.id, async () => {
     const say = x => console.log(`Paroles : ${track.artist} - ${track.title} => ${x}`);
     const lines = await timedLines(track, now.duration);
     if (!lines || lines.length < 5) { say('pas de paroles minutées'); return null; }
@@ -293,10 +299,18 @@ function listen(track, now, language) {
     const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
     if (!r.ok) { if (r.status === 429) earsPausedUntil = Date.now() + 60000; if (r.status === 401) earsPausedUntil = Date.now() + 36e5; throw new Error('Groq ' + r.status); }
     const heard = ((await r.json()).words || []).map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t);
-    const p = chooseLine(heard, lines); // la ligne reste sur le serveur, pour corriger les réponses écrites
-    say(p ? `coupure à ${p.cut.toFixed(1)} s, ligne de ${p.line.length} mots` : 'calage pas assez sûr');
-    return p;
+    const d = findOffset(heard, lines);
+    say(d === null ? 'calage pas assez sûr' : `extrait calé à ${d.toFixed(1)} s dans la chanson`);
+    return d === null ? null : { lines, heard, d };
   }, 24 * 7);
+}
+const listen = (track, now, language) => locate(track, now, language).then(w => w && chooseLine(w.heard, w.lines)); // la ligne reste sur le serveur
+// Clip prêt à suivre la musique : son identifiant et la position de l'extrait dans la chanson.
+async function readyClip(track, now, language) {
+  const clip = await findClip(track, now.duration);
+  if (!clip) return null;
+  const w = GROQ ? await locate(track, now, language).catch(() => null) : null;
+  return { ...clip, at: w ? w.d : null };
 }
 
 /* ---------- Salons ---------- */
@@ -348,11 +362,11 @@ class Room {
     const write = this.settings.game === 'ecrire';
     if (!write) this.turn = (this.turn || 0) + 1;
     const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, lyrics: true, write, texts: new Map(), singer: write ? null : on[this.turn % on.length].id, phrase: this.phrase, hint: this.phrase ? hintOf(this.phrase) : null, cut: this.phrase ? this.phrase.cut : 9 + rnd(5), votes: new Map(), q: { ask: '', answer: track.title } };
-    if (this.settings.clip) findClip(track).then(id => { r.clip = id; });
+    if (this.settings.clip) readyClip(track, this.now, this.language).then(c => { r.clip = c; });
     await this.phase('prepare', 5000, alive);
     await this.phase('play', r.cut * 1000 + 700, alive);
     await this.phase('sing', this.settings.seconds * 1000, alive);
-    await this.phase('check', write ? (r.phrase.long + 1.5) * 1000 : 20000, alive);
+    if (!write) await this.phase('check', 20000, alive);
     if (!alive()) return false;
     if (write) {
       if (!r.skipped) for (const [id, x] of r.texts) { const p = this.players.find(y => y.id === id); if (p) p.wins += x.points; }
@@ -420,9 +434,9 @@ class Room {
       const now = await deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
       if (!alive()) return;
       if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
-      this.phrase = null;
+      this.phrase = null; this.now = now; this.language = theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr';
       if (['paroles', 'ecrire'].includes(this.settings.game) && GROQ) {
-        const p = await listen(track, now, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr').catch(e => { console.log(e.message); return undefined; });
+        const p = await listen(track, now, this.language).catch(e => { console.log(e.message); return undefined; });
         if (!alive()) return;
         if (p === undefined) misses++; else misses = 0;
         // Pas de ligne sûre : morceau suivant. Si un service est en panne, on finit par jouer sans les mots.
@@ -451,7 +465,7 @@ class Room {
       r.found = new Map();
       r.q = { ask: bonus ? 'Bonus album !' : single ? 'Quel est le titre ?' : 'Titre et artiste ?', answer: track.title };
     } else r.q = makeQuestion(track, pool, this.settings.mode, single);
-    if (this.settings.clip) findClip(track).then(id => { r.clip = id; });
+    if (this.settings.clip) readyClip(track, this.now, this.language).then(c => { r.clip = c; });
     this.state = 'prepare'; this.sync();
     await wait(T.prepare);
     if (!alive()) return;
@@ -473,7 +487,7 @@ class Room {
     r.picking = !!r.winner && this.online().some(p => p.id !== r.winner);
     const picked = new Promise(ok => { r.picked = ok; });
     const skipped = new Promise(ok => { r.skip = ok; });
-    const show = this.settings.clip && r.clip ? T.clip : T.reveal;
+    const show = this.settings.clip && r.clip ? T.clip : r.lyrics ? 12000 : T.reveal;
     this.sync();
     await Promise.race([skipped, r.picking ? Promise.race([Promise.all([picked, wait(show)]), wait(T.pick)]) : wait(show)]);
     r.picking = false;

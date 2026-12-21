@@ -133,6 +133,20 @@ au.addEventListener('ended', handOver);
 au.addEventListener('timeupdate', () => { const left = au.duration - au.currentTime; if (S && S.state === 'reveal' && left < 1.5) au.volume = Math.max(0, left / 1.5); });
 au.addEventListener('playing', () => { if (S && S.state === 'play' && !t0) t0 = performance.now(); });
 
+// Le clip suit la musique : on le place au même moment de la chanson, puis on corrige s'il a dérivé.
+let sync = null;
+const clipDo = (f, args) => { const i = $('.clip iframe'); if (i) i.contentWindow.postMessage(JSON.stringify({ event: 'command', func: f, args }), 'https://www.youtube-nocookie.com'); };
+addEventListener('message', e => {
+  const i = $('.clip iframe'); if (!i || e.source !== i.contentWindow || !sync || !S || S.state !== 'reveal') return;
+  let d; try { d = JSON.parse(e.data).info; } catch { return; }
+  if (!d) return;
+  if (d.playerState !== undefined) sync.on = d.playerState === 1;
+  if (typeof d.currentTime !== 'number' || !sync.on || au.paused || au.ended || sync.n > 5) return;
+  const now = performance.now(), want = S.round.reveal.clip.at + au.currentTime, off = d.currentTime - want;
+  sync.off = off;
+  if (Math.abs(off) > 0.3 && now - sync.t > 1500) { sync.t = now; sync.n++; if (sync.n > 1) sync.lead = Math.max(0, Math.min(1.5, sync.lead - off)); clipDo('seekTo', [want + sync.lead, true]); }
+});
+setInterval(() => { const i = $('.clip iframe'); if (i && sync) i.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), 'https://www.youtube-nocookie.com'); }, 700);
 function state(m) {
   const old = S; S = m;
   const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
@@ -145,6 +159,12 @@ function state(m) {
     if (m.state === 'sing' && (!old || old.state !== 'sing')) { replay = 0; au.pause(); }
     if (m.state === 'check' && (!old || old.state !== 'check')) { if (Math.abs(au.currentTime - r.sing.cut) > 0.6) au.currentTime = r.sing.cut; play(); } // déjà au bon endroit : on ne cherche pas, le son reprend net
   }
+  // Paroles : à la réponse, on repart juste avant la phrase, avec le clip s'il y en a un.
+  if (r && r.sing && m.state === 'reveal' && (!old || old.state !== 'reveal') && (r.sing.write || (r.reveal.clip && r.reveal.clip.at !== null))) {
+    if (Math.abs(au.currentTime - r.sing.cut) > 0.6) au.currentTime = r.sing.cut;
+    au.volume = 1; play();
+  }
+  if (r && m.state === 'reveal' && (!old || old.state !== 'reveal')) sync = r.reveal.clip && r.reveal.clip.at !== null ? { n: 0, t: 0, lead: 0.3, on: false } : null;
   if (!r) { au.pause(); au.dataset.u = ''; }
   render();
   if (m.state === 'reveal') handOver();
@@ -205,7 +225,7 @@ function game() {
     : r.need ? `<ul class="need">${chips()}</ul><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="${r.need.includes('artiste') ? 'Titre ou artiste' : 'Titre'}${r.need.includes('album') ? ', ou album' : ''}"><button>Valider</button></form>`
     : `<div class="gap" aria-label="Réponse à trous">${[...r.gap].map(c => c === '_' ? '<u></u>' : esc(c)).join('')}</div><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="Ta réponse"><button>Valider</button></form>`}</div></div>`;
   const mine = v.winner === S.you, others = S.players.filter(p => p.id !== S.you && p.on);
-  return top + `<div class="two game">${v.clip ? `<div class="clip"><iframe title="Clip de ${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip)}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&rel=0&start=35"></iframe></div>` : `<div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div>`}<div class="ask">
+  return top + `<div class="two game">${v.clip ? `<div class="clip"><iframe title="Clip de ${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip.id)}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&rel=0${r.sing ? '&cc_load_policy=1&cc_lang_pref=fr' : ''}&start=${v.clip.at === null ? 35 : Math.max(0, Math.floor(v.clip.at + (r.sing ? r.sing.cut : au.currentTime) + 1))}"></iframe></div>` : `<div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div>`}<div class="ask">
     <div><h2>${esc(v.title)}</h2><p><strong>${esc(v.artist)}</strong></p><p>${esc(v.album)}${v.year ? ', ' + v.year : ''}</p></div>
     <p class="msg" role="status">${r.sing && r.sing.write ? wrote(r.sing, v, mine) : r.sing ? (r.sing.ok ? `${mine ? 'Bien chanté ! +1 point pour toi' : esc(nameOf(r.sing.by)) + ' a bon, +1 point'}.` : `${r.sing.by === S.you ? 'Raté pour cette fois' : 'Pas de point pour ' + esc(nameOf(r.sing.by))}.`) : v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.'}${v.malusTo && !(r.sing && r.sing.write) ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
     ${mine && v.picking ? `<strong>À qui tu donnes +1 malus ?</strong><div class="pick">${others.map(p => `<button type="button" data-act="malus" data-v="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
