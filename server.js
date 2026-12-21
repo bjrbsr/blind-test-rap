@@ -1,0 +1,338 @@
+// Serveur du blind test : une page (index.html), des salons avec code, les manches et les scores.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const { THEMES, buildPool, norm } = require('./themes.js');
+
+const PORT = process.env.PORT || 3000;
+const API = process.env.DEEZER_API || 'https://api.deezer.com';
+const SPEED = Number(process.env.SPEED || 1); // sert aux tests
+const T = { prepare: 3500, reveal: 7000, pick: 12000, grace: 350 };
+const MAX_PLAYERS = 12;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const wait = ms => sleep(ms / SPEED);
+const rnd = n => crypto.randomInt(n);
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* ---------- Deezer (50 requêtes maximum toutes les 5 secondes) ---------- */
+const queue = [];
+let pumping = false;
+function deezer(url, urgent = true) {
+  return new Promise((ok, ko) => { queue[urgent ? 'unshift' : 'push']({ url, ok, ko, tries: 0 }); pump(); });
+}
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (queue.length) { run(queue.shift()); await sleep(120); }
+  pumping = false;
+}
+async function run(q) {
+  try {
+    const r = await fetch(API + q.url, { signal: AbortSignal.timeout(9000) });
+    const j = await r.json();
+    if (j.error) throw Object.assign(new Error(j.error.message || 'Deezer'), { quota: j.error.code === 4 });
+    q.ok(j);
+  } catch (e) {
+    if (q.tries++ < 2) { await sleep(e.quota ? 3000 : 500); queue.push(q); pump(); } else q.ko(e);
+  }
+}
+const cache = new Map();
+function cached(key, make, hours = 24) {
+  const c = cache.get(key);
+  if (c && c.exp > Date.now()) return c.p;
+  if (cache.size > 1500) cache.delete(cache.keys().next().value);
+  const p = make();
+  cache.set(key, { p, exp: Date.now() + hours * 36e5 });
+  p.catch(() => cache.delete(key));
+  return p;
+}
+const artistData = (id, urgent) => cached('a' + id, async () => {
+  const [top, albums] = await Promise.all([deezer(`/artist/${id}/top?limit=100`, urgent), deezer(`/artist/${id}/albums?limit=300`, urgent)]);
+  const years = {};
+  for (const a of albums.data || []) { const y = parseInt(a.release_date, 10); if (y) years[a.id] = y; }
+  return { tracks: top.data || [], years };
+});
+const albumData = (id, urgent) => cached('l' + id, async () => {
+  const a = await deezer(`/album/${id}`, urgent);
+  const album = { id: a.id, title: a.title, cover_big: a.cover_big };
+  return { tracks: a.tracks.data.map(t => ({ ...t, album })), years: { [a.id]: parseInt(a.release_date, 10) } };
+});
+async function getPool(theme, artist, progress = () => {}, urgent = true) {
+  const list = artist ? [artist.id] : theme.albums || theme.artists;
+  const load = theme.albums ? albumData : artistData;
+  let done = 0;
+  const parts = await Promise.all(list.map(id => load(id, urgent).catch(() => null).then(d => { progress(++done / list.length); return d; })));
+  const ok = parts.filter(Boolean);
+  const opts = { from: theme.from, to: theme.to, years: Object.assign({}, ...ok.map(d => d.years)) };
+  if (theme.albums) Object.assign(opts, { perArtist: 5, size: 130 });
+  else opts.only = list;
+  if (artist) Object.assign(opts, { perArtist: 60, size: 60 });
+  return buildPool(ok.flatMap(d => d.tracks), opts);
+}
+// Au démarrage, on prépare les thèmes en tâche de fond pour que les parties se lancent vite.
+async function warmUp() {
+  for (const t of THEMES) if (!t.custom) { const p = await getPool(t, null, undefined, false).catch(() => []); console.log(`${t.name} : ${p.length} titres`); }
+}
+
+/* ---------- Questions ---------- */
+function gaps(text) {
+  const chars = [...text];
+  const spots = chars.map((c, i) => (/[\p{L}\p{N}]/u.test(c) ? i : -1)).filter(i => i >= 0);
+  const show = new Set(shuffle(spots).slice(0, Math.max(1, Math.floor(spots.length * 0.35))));
+  return chars.map((c, i) => (spots.includes(i) && !show.has(i) ? '_' : c)).join('');
+}
+function choices(right, others) {
+  const seen = new Set([norm(right)]), out = [right];
+  for (const o of shuffle(others)) { if (out.length === 4) break; if (!seen.has(norm(o))) { seen.add(norm(o)); out.push(o); } }
+  return out.length === 4 ? shuffle(out) : null;
+}
+function makeQuestion(track, pool, mode, single) {
+  const kinds = [];
+  const isSingle = norm(track.album) === norm(track.title);
+  if (mode !== 'trous') {
+    if (!single) kinds.push('artiste', 'artiste');
+    kinds.push('titre', 'titre');
+    if (!isSingle) kinds.push('album');
+  }
+  if (mode !== 'choix') {
+    const okLen = s => { const n = norm(s).length; return n >= 3 && n <= 24; };
+    if (okLen(track.title)) kinds.push('trou-titre', 'trou-titre');
+    if (!single && okLen(track.artist)) kinds.push('trou-artiste');
+  }
+  for (const kind of shuffle(kinds.length ? kinds : ['titre'])) {
+    if (kind === 'artiste') {
+      const names = track.names.map(norm);
+      const c = choices(track.artist, pool.map(t => t.artist).filter(n => !names.includes(norm(n))));
+      if (c) return { kind, ask: 'Qui est l\'artiste ?', options: c, answer: track.artist };
+    } else if (kind === 'titre') {
+      const near = pool.filter(t => t.artistId === track.artistId && t.id !== track.id);
+      const c = choices(track.title, near.length >= 3 && rnd(2) ? near.map(t => t.title) : pool.map(t => t.title));
+      if (c) return { kind, ask: 'Quel est le titre ?', options: c, answer: track.title };
+    } else if (kind === 'album') {
+      const c = choices(track.album, pool.filter(t => norm(t.album) !== norm(t.title)).map(t => t.album));
+      if (c) return { kind, ask: 'Sur quel album ?', options: c, answer: track.album };
+    } else {
+      const title = kind === 'trou-titre', answer = title ? track.title : track.artist;
+      return { kind, ask: title ? 'Complète le titre' : 'Complète l\'artiste', gap: gaps(answer), answer };
+    }
+  }
+  return { kind: 'trou-titre', ask: 'Complète le titre', gap: gaps(track.title), answer: track.title };
+}
+function near(a, b) { // une faute de frappe tolérée sur les réponses longues
+  a = norm(a); b = norm(b);
+  if (a === b) return true;
+  if (b.length < 6 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  let j = 0; while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  return Math.max(a.length, b.length) - i - j <= 1;
+}
+
+/* ---------- Salons ---------- */
+const rooms = new Map();
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+function newCode() { let c; do c = Array.from({ length: 4 }, () => LETTERS[rnd(LETTERS.length)]).join(''); while (rooms.has(c)); return c; }
+
+class Room {
+  constructor() {
+    this.code = newCode(); this.players = []; this.state = 'lobby'; this.run = 0;
+    this.settings = { theme: 'fr1520', artist: null, count: 10, seconds: 20, mode: 'mix' };
+    this.recent = []; this.touched = Date.now(); this.message = '';
+    rooms.set(this.code, this);
+  }
+  get host() { return (this.players.find(p => p.ws) || {}).id; }
+  online() { return this.players.filter(p => p.ws); }
+  send(p, m) { if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(m)); }
+  cast(m) { for (const p of this.players) this.send(p, m); }
+  view(p) {
+    const r = this.round;
+    return {
+      t: 'state', code: this.code, you: p.id, host: this.host, state: this.state, settings: this.settings, message: this.message,
+      progress: this.progress || 0,
+      players: this.players.map(x => ({ id: x.id, name: x.name, wins: x.wins, malus: x.malus, on: !!x.ws, out: !!(r && r.out.has(x.id)) })),
+      round: r && this.state !== 'lobby' ? {
+        n: this.n, total: this.total, ask: r.q.ask, options: r.q.options, gap: r.q.gap, preview: r.preview,
+        left: this.state === 'play' ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, locked: r.out.has(p.id),
+        reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
+      } : null,
+    };
+  }
+  sync() { this.touched = Date.now(); for (const p of this.players) this.send(p, this.view(p)); }
+
+  async start() {
+    if (this.state !== 'lobby' && this.state !== 'end') return;
+    const theme = THEMES.find(t => t.id === this.settings.theme);
+    if (theme.custom && !this.settings.artist) return;
+    const run = ++this.run;
+    const alive = () => run === this.run && rooms.get(this.code) === this;
+    this.state = 'loading'; this.progress = 0; this.message = ''; this.round = null;
+    for (const p of this.players) { p.wins = 0; p.malus = 0; }
+    this.sync();
+    let last = 0;
+    const pool = await getPool(theme, theme.custom ? this.settings.artist : null, x => {
+      if (alive() && x - last > 0.08) { last = x; this.progress = x; this.cast({ t: 'progress', x }); }
+    }).catch(() => []);
+    if (!alive()) return;
+    if (pool.length < 8) {
+      this.state = 'lobby';
+      this.message = pool.length ? 'Pas assez de morceaux avec un extrait pour ce choix. Essaie un autre thème.' : 'Deezer ne répond pas. Réessaie dans un instant.';
+      return this.sync();
+    }
+    // Tirage au hasard, en évitant les morceaux des dernières parties du salon.
+    const fresh = pool.filter(t => !this.recent.includes(t.id));
+    const bag = [...shuffle(fresh), ...shuffle(pool.filter(t => this.recent.includes(t.id)))];
+    this.total = Math.min(this.settings.count, pool.length); this.n = 0;
+    while (this.n < this.total && bag.length && alive()) {
+      const track = bag.shift();
+      const now = await deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
+      if (!alive()) return;
+      if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
+      this.recent = [...this.recent, track.id].slice(-120);
+      this.n++;
+      await this.playRound(track, now.preview, pool, !!theme.custom, alive);
+      if (!alive()) return;
+    }
+    this.state = 'end'; this.round = null;
+    if (!this.n) { this.state = 'lobby'; this.message = 'Deezer ne répond pas. Réessaie dans un instant.'; }
+    this.sync();
+  }
+
+  async playRound(track, preview, pool, single, alive) {
+    const q = makeQuestion(track, pool, this.settings.mode, single);
+    const r = this.round = { track, preview, q, out: new Set(), right: [], winner: null, malusTo: null };
+    this.state = 'prepare'; this.sync();
+    await wait(T.prepare);
+    if (!alive()) return;
+    r.startedAt = Date.now(); r.endsAt = r.startedAt + this.settings.seconds * 1000 / SPEED;
+    this.state = 'play';
+    await new Promise(done => { r.finish = done; r.timer = setTimeout(done, r.endsAt - Date.now()); this.sync(); });
+    clearTimeout(r.timer);
+    if (!alive()) return;
+    this.state = 'reveal';
+    if (r.right.length) {
+      const best = r.right.sort((a, b) => a.ms - b.ms)[0];
+      const w = this.players.find(p => p.id === best.id);
+      if (w) { w.wins++; r.winner = w.id; r.winMs = best.ms; }
+    }
+    r.picking = !!r.winner && this.online().some(p => p.id !== r.winner);
+    const picked = new Promise(ok => { r.picked = ok; });
+    this.sync();
+    if (r.picking) await Promise.race([Promise.all([picked, wait(T.reveal)]), wait(T.pick)]);
+    else await wait(T.reveal);
+    r.picking = false;
+  }
+
+  answer(p, m) {
+    const r = this.round;
+    if (this.state !== 'play' || !r || r.out.has(p.id) || r.right.some(x => x.id === p.id)) return;
+    const good = r.q.options ? m.v === r.q.answer : near(String(m.v || '').slice(0, 80), r.q.answer);
+    if (!good) {
+      if (r.q.options) { // choix multiples : un seul essai. À trous : essais illimités.
+        r.out.add(p.id); this.cast({ t: 'out', id: p.id });
+        if (!r.right.length && this.online().every(x => r.out.has(x.id))) r.finish();
+      }
+      return this.send(p, { t: 'wrong' });
+    }
+    // On compare le temps écoulé depuis le début du son sur chaque téléphone, sans trop s'écarter de l'heure du serveur.
+    const real = Date.now() - r.startedAt, said = Number(m.ms);
+    const ms = Number.isFinite(said) ? Math.min(real, Math.max(said, real - 1500, 0)) : real;
+    r.right.push({ id: p.id, ms: Math.round(ms) });
+    this.send(p, { t: 'right' });
+    if (r.right.length === 1) setTimeout(r.finish, T.grace);
+  }
+  malus(p, to) {
+    const r = this.round;
+    if (this.state !== 'reveal' || !r || !r.picking || r.malusTo || r.winner !== p.id || to === p.id) return;
+    const target = this.players.find(x => x.id === to);
+    if (!target) return;
+    target.malus++; r.malusTo = to; this.sync(); r.picked();
+  }
+  stop() { this.run++; if (this.round && this.round.timer) clearTimeout(this.round.timer); this.round = null; this.state = 'lobby'; this.message = ''; this.sync(); }
+  set(s) {
+    if (this.state !== 'lobby' && this.state !== 'end') return;
+    const c = this.settings;
+    if (THEMES.some(t => t.id === s.theme)) c.theme = s.theme;
+    if (s.artist && Number.isInteger(s.artist.id)) c.artist = { id: s.artist.id, name: String(s.artist.name).slice(0, 60) };
+    if ([5, 10, 15, 20, 30].includes(s.count)) c.count = s.count;
+    if ([10, 15, 20, 28].includes(s.seconds)) c.seconds = s.seconds;
+    if (['mix', 'choix', 'trous'].includes(s.mode)) c.mode = s.mode;
+    this.message = ''; this.sync();
+  }
+}
+
+/* ---------- Page et connexions ---------- */
+const page = path.join(__dirname, 'index.html');
+const server = http.createServer((req, res) => {
+  const url = req.url.split('?')[0];
+  if (url === '/ping') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+  if (url !== '/' && url !== '/index.html') { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+  fs.createReadStream(page).pipe(res);
+});
+const wss = new WebSocketServer({ server, maxPayload: 4096 });
+const themesOut = THEMES.map(({ id, name, sub, color, custom }) => ({ id, name, sub, color, custom: !!custom }));
+
+wss.on('connection', ws => {
+  let room = null, me = null, budget = 40;
+  ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
+  ws.on('error', () => {});
+  const refill = setInterval(() => { budget = Math.min(40, budget + 10); }, 1000);
+  const say = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
+  say({ t: 'hello', themes: themesOut });
+  ws.on('message', async raw => {
+    if (--budget < 0) return;
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'join') {
+      if (room) return;
+      const back = typeof m.key === 'string' && m.key;
+      let r = m.create ? (rooms.size < 500 ? new Room() : null) : rooms.get(String(m.code || '').toUpperCase());
+      if (!r) return say({ t: 'nope', why: m.create ? 'Trop de parties en cours, réessaie plus tard.' : 'Aucune partie avec ce code.', back: !!m.quiet });
+      let p = back && r.players.find(x => x.key === back);
+      if (!p) {
+        const name = String(m.name || '').replace(/\s+/g, ' ').trim().slice(0, 14);
+        if (!name) return say({ t: 'nope', why: 'Choisis un pseudo.' });
+        if (r.players.length >= MAX_PLAYERS) return say({ t: 'nope', why: 'Cette partie est complète (12 joueurs).' });
+        if (r.players.some(x => x.name.toLowerCase() === name.toLowerCase())) return say({ t: 'nope', why: 'Ce pseudo est déjà pris dans la partie.' });
+        p = { id: crypto.randomBytes(4).toString('hex'), key: crypto.randomBytes(16).toString('hex'), name, wins: 0, malus: 0 };
+        r.players.push(p);
+      }
+      if (p.ws && p.ws !== ws) p.ws.close(4000, 'remplacé');
+      p.ws = ws; room = r; me = p;
+      say({ t: 'joined', code: r.code, key: p.key });
+      return r.sync();
+    }
+    if (!room) return;
+    room.touched = Date.now();
+    const boss = room.host === me.id;
+    if (m.t === 'answer') room.answer(me, m);
+    else if (m.t === 'malus') room.malus(me, m.to);
+    else if (m.t === 'set' && boss) room.set(m);
+    else if (m.t === 'start' && boss) room.start().catch(e => { console.error(e); room.stop(); });
+    else if (m.t === 'stop' && boss) room.stop();
+    else if (m.t === 'leave') ws.close();
+    else if (m.t === 'search' && boss) {
+      const q = String(m.q || '').trim().slice(0, 40);
+      if (q.length < 2) return;
+      const j = await cached('s' + q.toLowerCase(), () => deezer('/search/artist?limit=5&q=' + encodeURIComponent(q)), 6).catch(() => null);
+      say({ t: 'artists', q, list: j ? (j.data || []).map(a => ({ id: a.id, name: a.name, pic: a.picture_medium })) : [] });
+    }
+    if (m.t === 'leave' && room.state === 'lobby') room.players = room.players.filter(p => p !== me);
+  });
+  ws.on('close', () => {
+    clearInterval(refill);
+    if (me && me.ws === ws) {
+      me.ws = null;
+      if (room.state === 'lobby') { const r = room, p = me; setTimeout(() => { if (!p.ws && r.state === 'lobby') { r.players = r.players.filter(x => x !== p); r.sync(); } }, 45000); }
+      const r = room.round;
+      if (room.state === 'play' && r && !r.right.length && room.online().length && room.online().every(x => r.out.has(x.id))) r.finish();
+      room.sync();
+    }
+  });
+});
+setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 25000);
+setInterval(() => { for (const r of rooms.values()) if (!r.online().length && Date.now() - r.touched > 10 * 60000) { r.run++; rooms.delete(r.code); } }, 60000);
+
+server.listen(PORT, () => { console.log('Blind test prêt : http://localhost:' + PORT); if (!process.env.NO_WARMUP) warmUp(); });

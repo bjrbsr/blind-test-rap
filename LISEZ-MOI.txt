@@ -1,0 +1,27 @@
+BLIND TEST RAP - METTRE LE SITE EN LIGNE (gratuit)
+
+1. GitHub
+   - Crée un compte sur github.com, puis un nouveau dépôt ("New repository"), par exemple blind-test-rap.
+   - Clique sur "uploading an existing file" et glisse ces 5 fichiers :
+     server.js, themes.js, index.html, package.json, render.yaml
+   - Clique sur "Commit changes".
+
+2. Render
+   - Crée un compte sur render.com avec ton compte GitHub.
+   - New > Web Service, puis choisis ton dépôt.
+   - Region : Frankfurt
+   - Build Command : npm install
+   - Start Command : npm start
+   - Instance Type : Free
+   - Lance le déploiement. L'adresse du site s'affiche en haut (https://....onrender.com).
+
+BON A SAVOIR
+   - En gratuit, le site s'endort après 15 minutes sans visite et met environ une minute à se réveiller.
+   - Les parties sont gardées en mémoire : si le site redémarre, la partie en cours est perdue.
+   - Pour changer les thèmes ou les artistes : themes.js.
+
+ESSAYER SUR TON PC (facultatif)
+   Installe Node.js (nodejs.org), ouvre un terminal dans ce dossier, puis :
+     npm install
+     npm start
+   et ouvre http://localhost:3000

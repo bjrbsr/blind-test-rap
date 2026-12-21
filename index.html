@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blind test rap</title>
+<meta name="description" content="Blind test à plusieurs : chacun sur son téléphone, le plus rapide gagne et donne un malus.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23141210'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23ffd23f'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#ffd23f">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..900&display=swap">
+<style>
+:root{--c:#ffd23f;--ink:#141210;--soft:rgba(20,18,16,.12);color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100dvh;background:var(--c);color:var(--ink);font:500 16px/1.45 Archivo,system-ui,sans-serif;transition:background .4s}
+h1,h2,.big{font-weight:900;font-stretch:125%;line-height:1;margin:0;letter-spacing:-.02em;text-wrap:balance}
+h1{font-size:clamp(40px,13vw,76px)}h2{font-size:22px}p{margin:0}
+main{width:min(100%,1000px);min-height:100dvh;margin:auto;padding:16px;display:flex;flex-direction:column;gap:18px}
+button,input{font:inherit;color:inherit;border-radius:12px;min-height:48px;border:2px solid var(--ink)}
+button{cursor:pointer;background:transparent;font-weight:700;padding:10px 16px;touch-action:manipulation}
+button.on,button.main{background:var(--ink);color:#fff}
+button.main{font-size:19px;min-height:60px;width:100%}
+button:disabled{opacity:.4;cursor:default}
+input{background:#fff;padding:10px 14px;width:100%;font-weight:700}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+label{font-weight:700;display:grid;gap:6px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.push{margin-left:auto}
+.two{display:grid;gap:18px}.msg{background:var(--ink);color:#fff;border-radius:12px;padding:12px 14px;font-weight:600}
+.small{font-size:14px;min-height:44px;padding:6px 14px}
+/* vinyle */
+.disc{--p:0;position:relative;width:min(58vw,34dvh,340px);aspect-ratio:1;border-radius:50%;margin:auto;display:grid;place-items:center;background:conic-gradient(var(--ink) calc(var(--p)*1turn),var(--soft) 0)}
+.disc i{position:absolute;inset:5%;border-radius:50%;background:conic-gradient(from 30deg,transparent 0 8%,rgba(255,255,255,.16) 13%,transparent 19% 58%,rgba(255,255,255,.12) 63%,transparent 69%),repeating-radial-gradient(#1c1a18 0 2px,#2b2826 3px 4px);border:4px solid var(--c)}
+.spin i{animation:s 2.2s linear infinite}@keyframes s{to{transform:rotate(1turn)}}
+.disc b{position:relative;width:38%;aspect-ratio:1;border-radius:50%;background:var(--c);display:grid;place-items:center;font-size:clamp(28px,9vw,50px);font-weight:900;font-stretch:125%;font-variant-numeric:tabular-nums}
+/* accueil */
+.home{flex:1;align-content:center;align-items:center}.home form{display:grid;gap:14px}
+#code{text-transform:uppercase;letter-spacing:.2em;flex:1;width:0}
+/* salon */
+.code{font-size:clamp(48px,17vw,84px);letter-spacing:.04em}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.themes button{background:var(--t);text-align:left;min-height:104px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;color:var(--ink)}
+.themes strong{font-weight:900;font-stretch:112%;font-size:17px;line-height:1.08}.themes span{font-size:13px;font-weight:500;line-height:1.25}
+.themes .on{box-shadow:0 0 0 3px #fff,0 0 0 7px var(--ink)}
+.opts{display:grid;gap:14px}.opts .row button{flex:1;padding:8px 6px}
+.ppl{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.ppl li{display:flex;gap:10px;align-items:baseline;padding:9px 0;border-bottom:2px solid var(--soft);font-weight:700}
+.ppl .off{opacity:.45}.ppl em{font-style:normal;font-weight:500;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+.res{display:flex;gap:12px;align-items:center;text-align:left;width:100%;background:#fff;margin-top:8px;padding:6px 10px}.res img{width:44px;height:44px;border-radius:50%}
+/* manche */
+.game{flex:1;align-content:center}.ask{display:grid;gap:12px;align-content:center}
+.q .disc{width:min(52vw,25dvh,300px)}.q.g .disc{width:min(44vw,20dvh,300px)}
+.ask h2{font-size:clamp(24px,7vw,36px)}
+.ans{display:grid;gap:10px}.ans button{min-height:58px;font-size:17px;background:var(--ink);color:#fff;text-align:left;line-height:1.2;overflow-wrap:anywhere}
+.ans .bad{background:transparent;color:var(--ink);text-decoration:line-through}.ans .good{background:#fff;color:var(--ink)}
+.gap{font-size:clamp(24px,8vw,40px);font-weight:800;line-height:1.35;overflow-wrap:break-word;white-space:pre-wrap}.gap u{text-decoration:none;display:inline-block;width:.62em;height:.95em;border-bottom:4px solid;margin:0 .07em;vertical-align:baseline}
+.shake{animation:k .3s}@keyframes k{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+.sleeve{position:relative;width:min(56vw,32dvh,320px);aspect-ratio:1;margin:0 auto;transform:translateX(-12%)}
+.sleeve .disc{position:absolute;width:96%;top:2%;left:28%;background:none;animation:o .6s ease-out}@keyframes o{from{left:0}}
+.sleeve img{position:absolute;inset:0;width:100%;height:100%;border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.35);background:var(--ink)}
+.strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}.strip span{flex:none;border:2px solid var(--ink);border-radius:99px;padding:4px 12px;font-weight:700;font-size:14px}.strip .out{opacity:.4;text-decoration:line-through}.strip .me{background:var(--ink);color:#fff}
+.pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.pick button{background:#fff}
+.bar{height:14px;border-radius:9px;background:var(--soft);overflow:hidden}.bar b{display:block;height:100%;background:var(--ink);transition:width .3s}
+@media(min-width:760px){main{padding:28px}.two{grid-template-columns:1fr 1fr;gap:44px}.home .disc{width:min(38vw,440px)}.game .disc,.game.q .disc{width:min(36vw,56dvh,420px)}.sleeve{width:min(30vw,48dvh,340px)}.sleeve .disc{width:96%!important}.lob{grid-template-columns:1.7fr 1fr}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main id="app"><h1>Blind test rap</h1><p>Connexion au serveur...</p></main>
+<audio id="au" preload="auto" playsinline></audio>
+<script>
+'use strict';
+const $ = s => document.querySelector(s), app = $('#app'), au = $('#au');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mem = { get(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) } catch { return null } }, set(k, v, s) { try { (s ? sessionStorage : localStorage).setItem(k, v) } catch {} }, del(k) { try { sessionStorage.removeItem(k) } catch {} } };
+const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, solo = false;
+let muted = mem.get('muted') === '1';
+const invited = /^#[A-Za-z]{4}$/.test(location.hash) ? location.hash.slice(1).toUpperCase() : '';
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => { retry = 0; };
+  ws.onmessage = e => got(JSON.parse(e.data));
+  ws.onclose = e => {
+    if (e.code === 4000) { S = null; app.innerHTML = '<h1>Ouvert ailleurs</h1><p>Tu joues déjà dans un autre onglet.</p>'; au.pause(); return; }
+    setTimeout(connect, Math.min(5000, 500 * 2 ** retry++));
+  };
+}
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+
+function got(m) {
+  if (m.t === 'hello') {
+    themes = m.themes;
+    const key = mem.get('key'), code = mem.get('room');
+    if (key && code) send({ t: 'join', code, key, quiet: true }); else if (!S) render();
+  } else if (m.t === 'joined') { mem.set('key', m.key, true); mem.set('room', m.code, true); history.replaceState(null, '', '#' + m.code); err = ''; }
+  else if (m.t === 'nope') { S = null; mem.del('key'); mem.del('room'); err = m.back ? 'La partie est terminée. Crées-en une nouvelle.' : m.why; au.pause(); render(); }
+  else if (m.t === 'progress') { const b = $('.bar b'); if (b) b.style.width = m.x * 100 + '%'; }
+  else if (m.t === 'out') { const el = $(`.strip [data-id="${m.id}"]`); if (el) el.classList.add('out'); }
+  else if (m.t === 'wrong') {
+    if (navigator.vibrate) navigator.vibrate(80);
+    if (S.round.options) { S.round.locked = true; render(); }
+    else { const i = $('#gapin'); if (i) { i.value = ''; i.focus(); i.classList.remove('shake'); void i.offsetWidth; i.classList.add('shake'); } }
+  } else if (m.t === 'right') { const h = $('.ask h2'); if (h) h.textContent = 'Bonne réponse !'; app.querySelectorAll('.ans button,.ans input').forEach(b => { b.disabled = true; }); }
+  else if (m.t === 'artists') { found = m; const r = $('#found'); if (r) r.innerHTML = results(); }
+  else if (m.t === 'state') state(m);
+}
+
+/* Un seul lecteur audio, débloqué au premier appui : c'est ce que demandent les iPhone. */
+function unlock() { if (au.src) return; au.src = SILENCE; au.play().catch(() => {}); }
+document.addEventListener('pointerdown', unlock, { once: true });
+function play() { blocked = false; au.muted = muted; au.play().catch(e => { if (e.name === 'NotAllowedError') { blocked = true; render(); } }); }
+au.addEventListener('playing', () => { if (S && S.state === 'play' && !t0) t0 = performance.now(); });
+
+function state(m) {
+  const old = S; S = m;
+  const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
+  if (fresh) { myPick = null; t0 = 0; blocked = false; }
+  if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.load(); }
+  if (m.state === 'play') { endAt = performance.now() + r.left; if (!old || old.state !== 'play') play(); }
+  if (!r) { au.pause(); au.dataset.u = ''; }
+  render();
+}
+
+const disc = (txt, cls = '', p = 0) => `<div class="disc ${cls}" style="--p:${p}"><i></i><b>${txt}</b></div>`;
+const btn = (act, v, txt, on, more = '') => `<button type="button" data-act="${act}" data-v="${esc(v)}" class="small ${on ? 'on' : ''}" aria-pressed="${!!on}" ${more}>${txt}</button>`;
+const pl = (n, w) => `${n} ${w}${n > 1 && w !== 'malus' ? 's' : ''}`;
+const nameOf = id => { const p = S.players.find(x => x.id === id); return p ? p.name : '?'; };
+const results = () => !found ? '' : found.list.length ? found.list.map((a, i) => `<button type="button" class="res" data-act="artist" data-v="${i}"><img alt="" src="${esc(a.pic)}">${esc(a.name)}</button>`).join('') : '<p>Aucun artiste trouvé.</p>';
+const ranking = () => [...S.players].sort((a, b) => b.wins - a.wins || a.malus - b.malus);
+const people = (list, score) => `<ul class="ppl">${list.map(p => `<li class="${p.on ? '' : 'off'}">${esc(p.name)}${p.id === S.you ? ' (toi)' : ''}<em>${score ? `${pl(p.wins, 'point')}, ${pl(p.malus, 'malus')}` : p.id === S.host ? 'chef de partie' : p.on ? '' : 'déconnecté'}</em></li>`).join('')}</ul>`;
+
+function home() {
+  return `<div class="two home"><div>${disc('?', 'spin', 1)}</div><form id="hf" autocomplete="off">
+    <h1>Blind test rap</h1><p>Chacun sur son téléphone. Le plus rapide gagne le point et donne un malus.</p>
+    ${err ? `<p class="msg" role="alert">${esc(err)}</p>` : ''}
+    <label>Ton pseudo<input id="name" maxlength="14" value="${esc(mem.get('name') || '')}"></label>
+    ${invited ? `<button class="main" data-go="join">Rejoindre la partie ${esc(invited)}</button><button type="button" data-act="create">Créer une autre partie</button>`
+    : `<button type="button" class="main" data-act="create">Créer une partie</button><label for="code">Ou rejoins avec un code</label><div class="row"><input id="code" maxlength="4" autocapitalize="characters" placeholder="ABCD"><button data-go="join">Rejoindre</button></div>`}
+  </form></div>`;
+}
+function lobby() {
+  const s = S.settings, boss = S.host === S.you, th = themes.find(t => t.id === s.theme);
+  const ready = !th.custom || s.artist;
+  return `<div class="row"><div><p>Code de la partie</p><div class="big code">${S.code}</div></div><div class="row push"><button type="button" class="small" data-act="invite">Inviter</button><button type="button" class="small" data-act="leave">Quitter</button></div></div>
+  ${S.message ? `<p class="msg" role="alert">${esc(S.message)}</p>` : ''}
+  ${boss ? `<div class="two lob"><section class="opts"><h2>Choisis le thème</h2><div class="themes">${themes.map(t => `<button type="button" data-act="theme" data-v="${t.id}" style="--t:${t.color}" class="${t.id === s.theme ? 'on' : ''}" aria-pressed="${t.id === s.theme}"><strong>${esc(t.name)}</strong><span>${esc(t.custom && s.artist ? s.artist.name : t.sub)}</span></button>`).join('')}</div>
+    ${th.custom ? `<label>Quel artiste ?<input id="q" autocomplete="off" placeholder="${s.artist ? esc(s.artist.name) : 'Ninho, Booba...'}"></label><div id="found">${results()}</div>` : ''}</section>
+    <section class="opts"><h2>Réglages</h2>
+    <div><p>Nombre de musiques</p><div class="row">${[5, 10, 15, 20, 30].map(n => btn('count', n, n, s.count === n)).join('')}</div></div>
+    <div><p>Temps par musique</p><div class="row">${[10, 15, 20, 28].map(n => btn('seconds', n, n + ' s', s.seconds === n)).join('')}</div></div>
+    <div><p>Questions</p><div class="row">${[['mix', 'Mélange'], ['choix', '4 choix'], ['trous', 'À trous']].map(([v, t]) => btn('mode', v, t, s.mode === v)).join('')}</div></div>
+    <button type="button" class="main" data-act="start" ${ready ? '' : 'disabled'}>${ready ? 'Lancer la partie' : 'Choisis un artiste'}</button>
+    <h2>${pl(S.players.length, 'joueur')}</h2>${people(S.players)}</section></div>`
+  : `<div class="two"><div>${disc(s.count, 'spin', 1)}</div><section class="opts"><h2>${esc(th.custom && s.artist ? 'Spécial ' + s.artist.name : th.name)}</h2><p>${s.count} musiques, ${s.seconds} secondes chacune. ${esc(nameOf(S.host))} choisit et lance la partie.</p>${people(S.players)}</section></div>`}`;
+}
+function game() {
+  const r = S.round, v = r.reveal, boss = S.host === S.you;
+  const top = `<div class="row"><strong>Musique ${r.n} sur ${r.total}</strong><div class="row push"><button type="button" class="small" data-act="mute">${muted ? 'Son coupé' : 'Son activé'}</button>${boss ? '<button type="button" class="small" data-act="stop">Arrêter</button>' : ''}</div></div>
+  <div class="strip">${ranking().filter(p => p.on || p.wins).map(p => `<span data-id="${p.id}" class="${p.id === S.you ? 'me' : ''} ${p.out && !v ? 'out' : ''}">${esc(p.name)} ${p.wins}${p.malus ? ` · ${p.malus} malus` : ''}</span>`).join('')}</div>`;
+  if (S.state === 'prepare') return top + `<div class="two game"><div>${disc('...')}</div><div class="ask"><h2>Prépare-toi</h2><p>${r.options ? 'Quatre choix, un seul essai.' : 'Réponse à écrire, essais illimités.'}</p></div></div>`;
+  if (!v) return top + `<div class="two game q ${r.options ? '' : 'g'}"><div>${disc('', 'spin')}</div><div class="ask"><h2>${r.locked ? 'Raté, attends la suite' : esc(r.ask)}</h2>
+    ${blocked ? '<button type="button" class="main" data-act="sound">Appuie pour lancer le son</button>' : ''}
+    ${r.options ? `<div class="ans">${r.options.map((o, i) => `<button type="button" data-act="ans" data-v="${i}" class="${myPick === i && r.locked ? 'bad' : ''}" ${r.locked || myPick !== null ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>`
+    : `<div class="gap" aria-label="Réponse à trous">${[...r.gap].map(c => c === '_' ? '<u></u>' : esc(c)).join('')}</div><form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="Ta réponse"><button>Valider</button></form>`}</div></div>`;
+  const mine = v.winner === S.you, others = S.players.filter(p => p.id !== S.you && p.on);
+  return top + `<div class="two game"><div class="sleeve">${disc('', 'spin')}<img alt="Pochette de ${esc(v.album)}" src="${esc(v.cover)}"></div><div class="ask">
+    <div><h2>${esc(v.title)}</h2><p><strong>${esc(v.artist)}</strong></p><p>${esc(v.album)}${v.year ? ', ' + v.year : ''}</p></div>
+    <p class="msg" role="status">${v.winner ? `${mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : 'Personne n\'a trouvé.'}${v.malusTo ? ` +1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking && !mine ? ' Le malus arrive...' : ''}</p>
+    ${mine && v.picking ? `<strong>À qui tu donnes +1 malus ?</strong><div class="pick">${others.map(p => `<button type="button" data-act="malus" data-v="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+    ${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener" style="color:inherit">Écouter sur Deezer</a>` : ''}</div></div>`;
+}
+function end() {
+  const r = ranking(), top = r[0], tie = r.filter(p => p.wins === top.wins).length > 1, boss = S.host === S.you;
+  return `<div class="two game"><div>${disc(top.wins, 'spin', 1)}</div><div class="ask"><h1 style="font-size:clamp(34px,10vw,60px)">${!top.wins ? 'Zéro partout' : tie && S.players.length > 1 ? 'Égalité !' : top.id === S.you ? 'Tu gagnes !' : esc(top.name) + ' gagne !'}</h1>${people(r, true)}
+  ${boss ? '<button type="button" class="main" data-act="start">Rejouer ce thème</button><button type="button" data-act="stop">Changer de thème</button>' : `<p>${esc(nameOf(S.host))} peut relancer une partie.</p>`}</div></div>`;
+}
+function render() {
+  const keep = {}, focus = document.activeElement && document.activeElement.id;
+  app.querySelectorAll('input').forEach(i => { keep[i.id] = i.value; });
+  const key = !S ? 'home' : S.state + (S.round ? S.round.n : '');
+  const th = S && themes.find(t => t.id === S.settings.theme);
+  document.documentElement.style.setProperty('--c', th ? th.color : '#ffd23f');
+  $('meta[name=theme-color]').content = th ? th.color : '#ffd23f';
+  app.innerHTML = !S ? home() : S.state === 'lobby' ? lobby() : S.state === 'loading' ? `<div class="two game"><div>${disc('', 'spin')}</div><div class="ask"><h2>On prépare les musiques</h2><div class="bar"><b style="width:${S.progress * 100}%"></b></div></div></div>` : S.state === 'end' ? end() : game();
+  if (key === screen) app.querySelectorAll('input').forEach(i => { if (keep[i.id] !== undefined) i.value = keep[i.id]; if (i.id === focus) i.focus(); });
+  else { scrollTo(0, 0); const g = $('#gapin'); if (g) g.focus({ preventScroll: true }); }
+  screen = key;
+}
+function tick() {
+  requestAnimationFrame(tick);
+  if (!S || S.state !== 'play') return;
+  const d = $('.disc'), left = Math.max(0, endAt - performance.now()); if (!d) return;
+  d.style.setProperty('--p', left / (S.round.seconds * 1000));
+  const n = String(Math.ceil(left / 1000)), b = d.querySelector('b'); if (b.textContent !== n) b.textContent = n;
+}
+function join(create) {
+  const name = $('#name').value.trim(), code = invited && !$('#code') ? invited : ($('#code') ? $('#code').value.trim() : '');
+  err = !name ? 'Choisis un pseudo.' : !create && code.length !== 4 ? 'Le code fait 4 lettres.' : ''; if (err) return render();
+  mem.set('name', name); unlock(); send({ t: 'join', name, code, create });
+}
+const elapsed = () => t0 ? Math.round(performance.now() - t0) : undefined;
+app.addEventListener('submit', e => {
+  e.preventDefault();
+  if (e.target.id === 'hf') return join(false);
+  const i = $('#gapin'); if (i.value.trim()) send({ t: 'answer', v: i.value, ms: elapsed() });
+});
+let timer;
+app.addEventListener('input', e => { if (e.target.id === 'q') { clearTimeout(timer); const q = e.target.value; timer = setTimeout(() => send({ t: 'search', q }), 350); } });
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+  const v = b.dataset.v;
+  switch (b.dataset.act) {
+    case 'create': return join(true);
+    case 'theme': found = null; return send({ t: 'set', theme: v });
+    case 'count': case 'seconds': return send({ t: 'set', [b.dataset.act]: +v });
+    case 'mode': return send({ t: 'set', mode: v });
+    case 'artist': { const a = found.list[v]; found = null; $('#q').value = ''; return send({ t: 'set', artist: { id: a.id, name: a.name } }); }
+    case 'start': case 'stop': return send({ t: b.dataset.act });
+    case 'ans': if (myPick !== null) return; myPick = +v; send({ t: 'answer', v: S.round.options[v], ms: elapsed() }); app.querySelectorAll('.ans button').forEach(x => { x.disabled = true; }); return;
+    case 'malus': return send({ t: 'malus', to: v });
+    case 'mute': muted = !muted; au.muted = muted; mem.set('muted', muted ? '1' : '0'); return render();
+    case 'sound': play(); return render();
+    case 'leave': send({ t: 'leave' }); mem.del('key'); mem.del('room'); location.hash = ''; return location.reload();
+    case 'invite': {
+      const url = location.origin + '/#' + S.code;
+      try { if (navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({ title: 'Blind test rap', text: 'Rejoins ma partie, code ' + S.code, url }); else { await navigator.clipboard.writeText(url); b.textContent = 'Lien copié'; } }
+      catch (x) { if (x.name !== 'AbortError') b.textContent = 'Donne le code'; }
+    }
+  }
+});
+connect(); tick();
+</script>
+</body>
+</html>
