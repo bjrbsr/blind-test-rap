@@ -185,55 +185,97 @@ function findClip(track) {
 /* ---------- Termine les paroles : où couper, et quels mots montrer ---------- */
 const GROQ = process.env.GROQ_KEY || ''; // facultatif : sans clé, la coupure est au hasard et sans mots
 const GROQ_API = process.env.GROQ_API || 'https://api.groq.com/openai/v1';
+const LYRICS_API = process.env.LYRICS_API || 'https://lrclib.net/api'; // base ouverte de paroles minutées ligne par ligne
+const LYRICS_UA = 'BlindTestRap/1.0 (https://blind-test-rap.onrender.com)';
 let earsPausedUntil = 0;
-const bare = w => String(w || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, '').toLowerCase();
+const bare = w => String(w || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
 
-// Cherche une phrase de 4 à 9 mots qui commence tôt, après une respiration, et finit sur une autre respiration.
-// Mots sur lesquels une phrase ne finit pas (« n'avez », « de »...), et bruits qui ne sont pas des paroles.
-const WEAK = new Set("le la les l de des du d un une et ou où mais que qu qui dont dans sur sous pour par avec sans chez à au aux en ce ces cette mon ma mes ton ta tes son sa ses notre nos votre vos leur leurs je j tu il elle on nous vous ils elles me te se ne si comme est es suis sont ai as a ont avez avons était quand car très plus the a an of to in on and or but my your his her their i you he she we they is are was with for at that this".split(' '));
-const NOISE = /^(aïe|ay+|ah+|oh+|eh+|hey+|ouh+|hein|yeah+|yah|ouais|woah+|wouh+|hum+|mmh*|hmm*|ok|na+|la+|skrt|brr+|pah+|sheesh|gang)$/;
-const weak = t => WEAK.has(t) || /^(n'|j'|l'|d'|m'|t'|s'|c'|qu')(ai|as|a|avez|avons|ont|est|es|étais|était|y|en|il|elle|on|un|une)$/.test(t);
-function choosePhrase(words, segments = []) {
-  const w = words.map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t && x.b >= x.a);
-  // Les segments de l'IA correspondent à peu près aux lignes de la chanson.
-  const starts = segments.map(x => Number(x.start)), ends = segments.map(x => Number(x.end));
-  const near = (list, v) => list.some(x => Math.abs(x - v) < 0.25);
-  let best = null, top = -Infinity;
-  for (let i = 3; i < w.length; i++) {
-    const before = w[i].a - w[i - 1].b;
-    if (w[i].a < 4.5 || w[i].a > 11) continue;
-    for (let j = i + 3; j < Math.min(i + 9, w.length - 1); j++) {
-      const last = w[j].b - w[i].a, after = w[j + 1].a - w[j].b;
-      if (last < 1 || last > 6 || w[j].b > 24) continue;
-      if (w[i].t.length < 2 || w[j].t.length < 3 || w[i].t === w[j].t || weak(w[j].t) || NOISE.test(w[i].t) || NOISE.test(w[j].t)) continue;
-      let gap = 0; for (let k = i + 1; k <= j; k++) gap = Math.max(gap, w[k].a - w[k - 1].b);
-      if (gap > 1.5) continue; // trou au milieu : ce n'est pas une phrase
-      const score = Math.min(before, 0.8) * 3 + Math.min(after, 0.8) * 3 - Math.abs(j - i - 5) * 0.12 - (w[i].a - 4.5) * 0.12
-        + (near(starts, w[i].a) ? 1.6 : 0) + (near(ends, w[j].b) ? 1.6 : 0) - (near(starts, w[j].a) ? 1 : 0);
-      if (score > top) { top = score; best = { cut: Math.max(w[i - 1].b, w[i].a - 0.12), first: w[i].t, last: w[j].t, n: j - i + 1 }; }
-    }
+// "[01:23.45] texte" -> lignes avec leur moment dans la chanson. Les ad-libs entre parenthèses sont ignorés.
+function parseLines(lrc) {
+  const out = [];
+  for (const row of String(lrc || '').split('\n')) {
+    const m = row.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+    if (m) out.push({ t: m[1] * 60 + Number(m[2]), w: m[3].replace(/[([].*?[)\]]/g, ' ').split(/\s+/).map(bare).filter(Boolean) });
   }
-  return top > 0.4 ? best : null; // aucune vraie limite de phrase : on préfère changer de morceau
+  return out.sort((a, b) => a.t - b.t);
 }
-// Renvoie la phrase, null si on n'entend pas assez de paroles, ou lève une erreur si le service ne répond pas.
-function listen(track, preview, language) {
+// Retrouve où l'extrait se situe dans la chanson : chaque mot entendu « vote » pour un décalage, le plus voté gagne.
+function findOffset(heard, lines) {
+  const where = new Map();
+  lines.forEach((l, i) => {
+    const span = Math.min((lines[i + 1] ? lines[i + 1].t : l.t + 4) - l.t, l.w.length * 0.4);
+    l.w.forEach((w, k) => { const n = norm(w); if (n.length > 2) { if (!where.has(n)) where.set(n, []); where.get(n).push(l.t + span * k / l.w.length); } });
+  });
+  const votes = [];
+  heard.forEach((h, k) => { const at = where.get(norm(h.t)); if (at) for (const t of at) votes.push({ d: t - h.a, k, p: 1 / Math.sqrt(at.length) }); });
+  let best = null;
+  for (const v of votes) {
+    const close = votes.filter(x => Math.abs(x.d - v.d) < 0.8);
+    const seen = new Set(), used = [];
+    let p = 0;
+    for (const x of close.sort((a, b) => Math.abs(a.d - v.d) - Math.abs(b.d - v.d))) if (!seen.has(x.k)) { seen.add(x.k); p += x.p; used.push(x.d); }
+    if (!best || p > best.p) best = { p, n: seen.size, d: used.sort((a, b) => a - b)[used.length >> 1] };
+  }
+  const useful = heard.filter(h => norm(h.t).length > 2).length;
+  return best && best.n >= 6 && best.n >= useful * 0.25 ? best.d : null; // sinon, calage pas assez sûr
+}
+// Choisit une ligne entière, jamais un morceau de ligne, et coupe juste avant son premier mot.
+function chooseLine(heard, lines) {
+  const d = findOffset(heard, lines);
+  if (d === null) return null;
+  let best = null, top = -Infinity;
+  for (let i = 1; i < lines.length; i++) {
+    const l = lines[i], n = l.w.length, prev = lines[i - 1];
+    if (n < 4 || n > 12 || !prev.w.length || l.w[0] === l.w[n - 1] || prev.w.join() === l.w.join()) continue;
+    const p = l.t - d, end = (lines[i + 1] ? lines[i + 1].t : l.t + 5) - d;
+    if (p < 4 || p > 14 || end > 27 || end - p > 9 || end - p < 0.8 || prev.t - d > p - 0.8) continue;
+    // Moment exact : le premier mot (ou le deuxième) tel qu'il est entendu, sinon l'heure de la ligne.
+    const hear = (w, from, to) => heard.filter(h => norm(h.t) === norm(w) && h.a > from && h.a < to).sort((x, y) => Math.abs(x.a - p) - Math.abs(y.a - p))[0];
+    const h0 = hear(l.w[0], p - 0.9, p + 0.9), h1 = h0 ? null : hear(l.w[1], p - 0.6, p + 1.3);
+    let at = h0 ? h0.a : h1 ? h1.a - 0.25 : p;
+    const before = heard.filter(h => h.b <= at + 0.05).pop();
+    const cut = before ? Math.max(at - 0.15, Math.min(before.b, at)) : at - 0.15;
+    const score = (h0 ? 2 : h1 ? 1 : 0) - Math.max(0, p - 6) * 0.25 - Math.abs(n - 7) * 0.15;
+    if (score > top) { top = score; best = { cut, first: l.w[0], last: l.w[n - 1], n }; }
+  }
+  return best;
+}
+async function timedLines(track, seconds) {
+  const ask = async path => {
+    const r = await fetch(LYRICS_API + path, { headers: { 'user-agent': LYRICS_UA }, signal: AbortSignal.timeout(9000) });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('Paroles ' + r.status);
+    return r.json();
+  };
+  const main = { artist_name: track.artist, track_name: track.title };
+  const exact = await ask('/get?' + new URLSearchParams({ ...main, ...(seconds ? { duration: seconds } : {}) }));
+  if (exact && exact.syncedLyrics) return parseLines(exact.syncedLyrics);
+  const list = (await ask('/search?' + new URLSearchParams(main))) || [];
+  const fit = list.filter(x => x.syncedLyrics && says(x.trackName || x.name || '', track.title) && (!seconds || Math.abs(x.duration - seconds) <= 4))
+    .sort((a, b) => Math.abs(a.duration - seconds) - Math.abs(b.duration - seconds))[0];
+  return fit ? parseLines(fit.syncedLyrics) : null;
+}
+// Renvoie la ligne à chanter, null si les paroles ou le calage ne sont pas sûrs, ou lève une erreur si un service ne répond pas.
+function listen(track, now, language) {
   if (Date.now() < earsPausedUntil) return Promise.reject(new Error('Écoute en pause'));
   return cached('p' + track.id, async () => {
-    const audio = await fetch(preview, { signal: AbortSignal.timeout(6000) });
+    const say = x => console.log(`Paroles : ${track.artist} - ${track.title} => ${x}`);
+    const lines = await timedLines(track, now.duration);
+    if (!lines || lines.length < 5) { say('pas de paroles minutées'); return null; }
+    const audio = await fetch(now.preview, { signal: AbortSignal.timeout(6000) });
     if (!audio.ok) throw new Error('Extrait ' + audio.status);
     const form = new FormData();
     form.append('file', new Blob([await audio.arrayBuffer()], { type: 'audio/mpeg' }), 'extrait.mp3');
     form.append('model', 'whisper-large-v3');
     form.append('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'word');
-    form.append('timestamp_granularities[]', 'segment');
     form.append('temperature', '0');
     if (language) form.append('language', language);
     const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
     if (!r.ok) { if (r.status === 429) earsPausedUntil = Date.now() + 60000; if (r.status === 401) earsPausedUntil = Date.now() + 36e5; throw new Error('Groq ' + r.status); }
-    const heard = await r.json();
-    const p = choosePhrase(heard.words || [], heard.segments || []); // seuls deux mots et un nombre sont gardés
-    console.log(`Paroles : ${track.artist} - ${track.title} => ${p ? `coupure à ${p.cut.toFixed(1)} s, ${p.n} mots` : 'pas de phrase nette'}`);
+    const heard = ((await r.json()).words || []).map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t);
+    const p = chooseLine(heard, lines); // on ne garde que deux mots, un nombre et un moment
+    say(p ? `coupure à ${p.cut.toFixed(1)} s, ligne de ${p.n} mots` : 'calage pas assez sûr');
     return p;
   }, 24 * 7);
 }
@@ -327,6 +369,7 @@ class Room {
     const fresh = pool.filter(t => !this.recent.includes(t.id));
     const bag = [...shuffle(fresh), ...shuffle(pool.filter(t => this.recent.includes(t.id)))];
     this.total = Math.min(this.settings.count, pool.length); this.n = 0;
+    let misses = 0;
     while (this.n < this.total && bag.length && alive()) {
       const track = bag.shift();
       const now = await deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
@@ -334,9 +377,11 @@ class Room {
       if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
       this.phrase = null;
       if (this.settings.game === 'paroles' && GROQ) {
-        const p = await listen(track, now.preview, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr').catch(e => { console.log(e.message); return undefined; });
+        const p = await listen(track, now, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr').catch(e => { console.log(e.message); return undefined; });
         if (!alive()) return;
-        if (p === null) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; } // pas de phrase nette : morceau suivant
+        if (p === undefined) misses++; else misses = 0;
+        // Pas de ligne sûre : morceau suivant. Si un service est en panne, on finit par jouer sans les mots.
+        if (p === null || (p === undefined && misses < 4)) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
         this.phrase = p || null;
       }
       this.recent = [...this.recent, track.id].slice(-120);
