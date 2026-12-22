@@ -11,7 +11,7 @@ const API = process.env.DEEZER_API || 'https://api.deezer.com';
 const SPEED = Number(process.env.SPEED || 1); // sert aux tests
 const YT = process.env.YOUTUBE_KEY || ''; // facultatif : affiche le clip à la réponse
 const YT_API = process.env.YOUTUBE_API || 'https://www.googleapis.com/youtube/v3';
-const T = { prepare: 3500, reveal: 7000, clip: 15000, pick: 15000, grace: 350 };
+const T = { prepare: 1600, sing: 3000, reveal: 13000, clip: 22000, lyrics: 16000, passed: 8000, pick: 25000, grace: 350 };
 const TIMES = { rapide: [10, 15, 20, 28], expert: [10, 15, 20, 28], paroles: [5, 10, 15], ecrire: [20, 30, 45] };
 const USUAL = { rapide: 20, expert: 20, paroles: 10, ecrire: 30 };
 const MAX_PLAYERS = 12;
@@ -410,7 +410,7 @@ class Room {
     if (!write) this.turn = (this.turn || 0) + 1;
     const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, lyrics: true, write, texts: new Map(), singer: write ? null : on[this.turn % on.length].id, phrase: this.phrase, hint: this.phrase ? hintOf(this.phrase) : null, cut: this.phrase ? this.phrase.cut : 9 + rnd(5), votes: new Map(), q: { ask: '', answer: track.title } };
     if (this.settings.clip) readyClip(track, this.now, this.language).then(c => { r.clip = c; });
-    await this.phase('prepare', 5000, alive);
+    await this.phase('prepare', T.sing, alive);
     await this.phase('play', r.cut * 1000 + 700, alive);
     await this.phase('sing', this.settings.seconds * 1000, alive);
     if (!write) await this.phase('check', 20000, alive);
@@ -476,26 +476,40 @@ class Room {
     const bag = [...shuffle(fresh), ...shuffle(pool.filter(t => this.recent.includes(t.id)))];
     this.total = Math.min(this.settings.count, pool.length); this.n = 0;
     let misses = 0;
-    while (this.n < this.total && bag.length && alive()) {
-      const track = bag.shift();
-      const got = this.ahead && this.ahead.track === track ? this.ahead : this.prepare(track, theme);
-      const now = await got.now;
-      if (!alive()) return;
-      if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
-      this.phrase = null; this.now = now; this.language = theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr';
-      if (['paroles', 'ecrire'].includes(this.settings.game) && GROQ) {
-        const p = await listen(track, now, this.language).catch(e => { console.log(e.message); return undefined; });
-        if (!alive()) return;
-        if (p === undefined) misses++; else misses = 0;
-        // Pas de ligne sûre : morceau suivant. Si un service est en panne, on finit par jouer sans les mots.
-        if (p === null || (p === undefined && misses < 4)) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
-        if (!p && this.settings.game === 'ecrire') { this.message = 'Le service de paroles ne répond pas. Réessaie dans quelques minutes.'; break; }
-        this.phrase = p || null;
+    const lyrics = ['paroles', 'ecrire'].includes(this.settings.game), language = theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr';
+    // Cherche le prochain morceau jouable. Lancé pendant la manche en cours, pour enchaîner sans attendre.
+    const next = async () => {
+      while (bag.length && alive()) {
+        const track = bag.shift(), now = await deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
+        if (!alive()) return null;
+        if (!now || !now.preview) continue;
+        let phrase = null;
+        if (lyrics && GROQ) {
+          const p = await listen(track, now, language).catch(e => { console.log(e.message); return undefined; });
+          if (!alive()) return null;
+          if (p === undefined) misses++; else misses = 0;
+          // Pas de ligne sûre : morceau suivant. Si un service est en panne, on finit par jouer sans les mots.
+          if (p === null || (p === undefined && misses < 4)) continue;
+          if (!p && this.settings.game === 'ecrire') return { down: true };
+          phrase = p || null;
+        }
+        const clip = this.settings.clip ? readyClip(track, now, language).catch(() => null) : null;
+        return { track, now, phrase, clip };
       }
-      this.recent = [...this.recent, track.id].slice(-120);
+      return null;
+    };
+    let ahead = next();
+    while (this.n < this.total) {
+      const got = await ahead;
+      if (!alive()) return;
+      if (!got) break;
+      if (got.down) { this.message = 'Le service de paroles ne répond pas. Réessaie dans quelques minutes.'; break; }
+      this.phrase = got.phrase; this.now = got.now; this.language = language;
+      this.recent = [...this.recent, got.track.id].slice(-120);
       this.n++;
-      this.ahead = bag.length && this.n < this.total ? this.prepare(bag[0], theme) : null; // le clip suivant se cherche pendant qu'on joue
-      await this.playRound(track, now.preview, pool, !!theme.custom, alive, got.clip);
+      this.total = Math.min(this.total, this.n + bag.length);
+      ahead = this.n < this.total ? next() : null;
+      await this.playRound(got.track, got.now.preview, pool, !!theme.custom, alive, got.clip);
       if (!alive()) return;
     }
     this.state = 'end'; this.round = null;
@@ -503,15 +517,10 @@ class Room {
     this.sync();
   }
 
-  prepare(track, theme) {
-    const now = deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
-    const guess = this.settings.clip && ['rapide', 'expert'].includes(this.settings.game);
-    return { track, now, clip: guess ? now.then(x => x && x.preview ? readyClip(track, x, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr') : null).catch(() => null) : null };
-  }
   async playRound(track, preview, pool, single, alive, clip) {
     if (['paroles', 'ecrire'].includes(this.settings.game)) return (await this.singRound(track, preview, alive)) && this.reveal();
     const expert = this.settings.game === 'expert';
-    const ready = clip ? await Promise.race([clip, wait(9000)]) : null; // le clip sert dès la question : on l'attend un peu
+    const ready = clip ? await Promise.race([clip, wait(this.n > 1 ? 3000 : 9000)]) : null; // le clip sert dès la question : on l'attend un peu
     if (!alive()) return;
     const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, clip: ready || null, shots: ready ? { id: ready.id, at: ready.at } : null };
     if (clip && !ready) clip.then(c => { if (c && !r.clip) r.clip = c; });
@@ -543,7 +552,7 @@ class Room {
     r.picking = !!r.winner && this.online().some(p => p.id !== r.winner);
     const picked = new Promise(ok => { r.picked = ok; });
     const skipped = new Promise(ok => { r.skip = ok; });
-    const show = r.skipped ? 5000 : this.settings.clip && r.clip ? T.clip : r.lyrics ? 12000 : T.reveal;
+    const show = r.skipped ? T.passed : this.settings.clip && r.clip ? T.clip : r.lyrics ? T.lyrics : Math.min(T.reveal, Math.max(9000, 31000 - (Date.now() - r.startedAt))); // sans clip, on ne reste pas longtemps après la fin de l'extrait
     this.sync();
     await Promise.race([skipped, r.picking ? Promise.race([Promise.all([picked, wait(show)]), wait(T.pick)]) : wait(show)]);
     r.picking = false;
