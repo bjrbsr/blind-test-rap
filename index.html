@@ -102,6 +102,11 @@ form.ans{grid-template-columns:1fr 170px}.ask .act{display:flex;justify-content:
 }
 @media(orientation:landscape) and (max-height:480px) and (max-width:899px){.hasclip{grid-template:"s c" auto "b c" 1fr/1fr auto}.hasclip .acts,.hasclip .strip{display:none}.hasclip .mid{--w:min(66vw,(100dvh - 32px)*1.7778);width:var(--w);align-content:start}.hasclip .clip{order:-1;margin:0}.hasclip .hd{order:-2}.hasclip .ttl{font-size:30px}.hasclip .who b{font-size:22px}}
 .skip{border-color:var(--or);color:var(--or2)}
+.vol{display:none;position:absolute;z-index:3;right:20px;top:68px;width:min(260px,70vw);background:var(--pan);border-radius:6px;padding:8px 16px;box-shadow:0 8px 24px #000}.vol.open{display:block}
+input[type=range]{appearance:none;-webkit-appearance:none;display:block;width:100%;height:32px;min-height:0;padding:0;margin:0;border:0;background:none;cursor:pointer;touch-action:none}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--or) var(--v),#3a3e48 0)}input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--or) var(--v),#3a3e48 0)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-7px;border-radius:50%;background:var(--txt)}input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:var(--txt)}
+@media(min-width:900px){.vol,.vol.open{display:block;position:static;width:auto;background:none;box-shadow:none;padding:0 4px}.wide .vol{width:130px;padding-top:6px}}
 /* clavier du téléphone ouvert : l'image reste visible au-dessus du champ */
 .kb main{position:fixed;left:0;right:0;top:var(--vt);height:var(--vv);min-height:0;padding:8px 20px;overflow:hidden}
 .kb .side,.kb .acts,.kb .lead p{display:none}.kb .game{grid-template:"c" 1fr "b" auto/1fr;gap:8px}.kb .mid,.kb .mid.t{align-content:center;gap:6px;--w:min(100vw,(var(--vv) - 190px)*1.7778)}.kb .g:not(.hasclip) .mid{--w:max(90px,var(--vv) - 230px)}.kb .song{display:none}
@@ -121,7 +126,8 @@ const mem = { get(k) { try { return sessionStorage.getItem(k) || localStorage.ge
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, times = {}, clips = false, canWrite = false, replay = 0;
 const VERSION = '__VERSION__';
-let muted = mem.get('muted') === '1';
+let muted = mem.get('muted') === '1', volOpen = false, sliding = false;
+let vol = mem.get('vol') === null ? 1 : Math.min(1, Math.max(0, Number(mem.get('vol')) || 0));
 const invited = /^#[A-Za-z]{4}$/.test(location.hash) ? location.hash.slice(1).toUpperCase() : '';
 
 function connect() {
@@ -196,10 +202,10 @@ document.addEventListener('focusin', keyboard); document.addEventListener('focus
 function handOver() {
   if (!S || S.state !== 'reveal' || !au.ended || iOS || handed === S.round.n) return;
   const n = handed = S.round.n;
-  for (const d of [0, 800, 1800, 3000]) setTimeout(() => { if (S && S.state === 'reveal' && S.round.n === n && !muted) clipSay('unMute'); }, d); // le lecteur met un instant à répondre
+  for (const d of [0, 800, 1800, 3000]) setTimeout(() => { if (S && S.state === 'reveal' && S.round.n === n && !muted) { clipDo('setVolume', [Math.round(vol * 100)]); clipSay('unMute'); } }, d); // le lecteur met un instant à répondre
 }
 au.addEventListener('ended', handOver);
-au.addEventListener('timeupdate', () => { const left = au.duration - au.currentTime; if (S && S.state === 'reveal' && left < 1.5) au.volume = Math.max(0, left / 1.5); });
+au.addEventListener('timeupdate', () => { const left = au.duration - au.currentTime; if (S && S.state === 'reveal' && left < 1.5) au.volume = vol * Math.max(0, left / 1.5); });
 au.addEventListener('playing', () => { if (S && S.state === 'play' && !t0) t0 = performance.now(); });
 
 // Le clip suit la musique : on le place au même moment de la chanson, puis on corrige s'il a dérivé.
@@ -221,7 +227,7 @@ function state(m) {
   const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
   if (r && r.cover && (!old || !old.round || old.round.cover !== r.cover)) { new Image().src = r.cover; if (r.shots) for (const n of SHOTS) new Image().src = shot(r.shots.id, n); } // prêtes avant le début de la musique
   if (fresh) { handed = 0; myPick = null; t0 = 0; blocked = false; }
-  if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.volume = 1; au.load(); }
+  if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.volume = vol; au.load(); }
   if (m.state === 'sing' || m.state === 'check') endAt = performance.now() + r.left;
   if (m.state === 'play') { endAt = performance.now() + r.left; if (!old || old.state !== 'play') play(); }
   if (r && r.sing) { // coupure, puis reprise au même endroit
@@ -231,7 +237,7 @@ function state(m) {
   // Paroles : à la réponse, on repart juste avant la phrase, avec le clip s'il y en a un.
   if (r && r.sing && m.state === 'reveal' && (!old || old.state !== 'reveal') && (r.sing.write || (r.reveal.clip && r.reveal.clip.at !== null))) {
     if (Math.abs(au.currentTime - r.sing.cut) > 0.6) au.currentTime = r.sing.cut;
-    au.volume = 1; play();
+    au.volume = vol; play();
   }
   if (r && m.state === 'reveal' && (!old || old.state !== 'reveal')) note(r.reveal.id);
   if (r && m.state === 'reveal' && (!old || old.state !== 'reveal')) sync = r.reveal.clip && r.reveal.clip.at !== null ? { n: 0, t: 0, lead: 0.3, on: false } : null;
@@ -330,7 +336,7 @@ function lobby() {
     ${clips ? opt('Clip à la réponse', btn('clip', '1', 'Oui', s.clip) + btn('clip', '0', 'Non', !s.clip)) : ''}</section></div>
   <div class="go"><p><strong>${esc(what)}</strong><br><span class="dim">${tell}</span></p><button type="button" class="main" data-act="start" ${ready ? '' : 'disabled'}>${ready ? 'Lancer la partie' : 'Choisis un artiste'}</button></div>`;
 }
-const frame = (cls, mid, ask) => `<div class="game ${cls}"><div class="side"><strong>${S.round.n} sur ${S.round.total}</strong><div class="strip">${strip()}</div></div><div class="acts"><button type="button" class="small" data-act="mute">${muted ? 'Son coupé' : 'Son'}</button>${S.host === S.you ? '<button type="button" class="small" data-act="stop">Arrêter</button><button type="button" class="small skip" data-act="next">Passer</button>' : ''}</div>${mid}<div class="ask">${ask}</div></div>`;
+const frame = (cls, mid, ask) => `<div class="game ${cls}"><div class="side"><strong>${S.round.n} sur ${S.round.total}</strong><div class="strip">${strip()}</div></div><div class="acts"><button type="button" class="small" data-act="mute">${muted ? 'Son coupé' : 'Son'}</button>${iOS ? '' : `<div class="vol ${volOpen ? 'open' : ''}"><input type="range" id="vol" min="0" max="100" step="1" aria-label="Volume" value="${muted ? 0 : Math.round(vol * 100)}" style="--v:${muted ? 0 : Math.round(vol * 100)}%"></div>`}${S.host === S.you ? '<button type="button" class="small" data-act="stop">Arrêter</button><button type="button" class="small skip" data-act="next">Passer</button>' : ''}</div>${mid}<div class="ask">${ask}</div></div>`;
 const lead = (h, p = '') => `<div class="lead"><h2>${h}</h2>${p}</div>`;
 const soundOn = () => blocked ? '<button type="button" class="main" data-act="sound">Appuie pour lancer le son</button>' : '';
 function game() {
@@ -393,11 +399,11 @@ function render(force) {
   if (!force && S && S.state === 'play' && screen === 'play' + S.round.n && $('#gapin') && S.round.need) return patch();
   if (S && S.state === 'reveal' && screen === 'reveal' + S.round.n) { // ne pas recharger le clip en cours
     const t = document.createElement('div'); t.innerHTML = game();
-    for (const q of ['.side', '.acts', '.ask']) app.querySelector(q).replaceWith(t.querySelector(q));
+    for (const q of ['.side', ...(sliding ? [] : ['.acts']), '.ask']) app.querySelector(q).replaceWith(t.querySelector(q));
     player(); return;
   }
   const keep = {}, focus = document.activeElement && document.activeElement.id;
-  app.querySelectorAll('input').forEach(i => { keep[i.id] = i.value; });
+  app.querySelectorAll('input:not([type=range])').forEach(i => { keep[i.id] = i.value; });
   const key = !S ? 'home' : S.state + (S.round ? S.round.n : '');
   app.innerHTML = !S ? home() : S.state === 'lobby' ? lobby() : S.state === 'loading' ? `<div class="load"><h1 style="font-size:clamp(34px,6vw,64px)">On prépare les musiques</h1><div class="bar"><b style="width:${S.progress * 100}%"></b></div></div>` : S.state === 'end' ? end() : game();
   if (key === screen) app.querySelectorAll('input').forEach(i => { if (keep[i.id] !== undefined) i.value = keep[i.id]; if (i.id === focus) i.focus(); });
@@ -428,7 +434,15 @@ app.addEventListener('submit', e => {
   const i = $('#gapin'); if (i.value.trim()) send({ t: 'answer', v: i.value, ms: elapsed() });
 });
 let timer;
-app.addEventListener('input', e => { if (e.target.id === 'q') { clearTimeout(timer); const q = e.target.value; timer = setTimeout(() => send({ t: 'search', q }), 350); } });
+function setVolume(v) {
+  if (v) { vol = v; mem.set('vol', v); }
+  muted = !v; mem.set('muted', muted ? '1' : '0');
+  au.muted = muted; au.volume = vol; const e = $('#vol'), b = $('[data-act=mute]'); if (e) e.style.setProperty('--v', v * 100 + '%'); if (b) b.textContent = muted ? 'Son coupé' : 'Son';
+  clipDo('setVolume', [Math.round(vol * 100)]); clipSay(muted || !au.ended ? 'mute' : 'unMute');
+}
+app.addEventListener('pointerdown', e => { sliding = e.target.id === 'vol'; if (volOpen && !e.target.closest('.acts')) { volOpen = false; $('.vol') && $('.vol').classList.remove('open'); } });
+for (const e of ['pointerup', 'pointercancel']) addEventListener(e, () => { sliding = false; });
+app.addEventListener('input', e => { if (e.target.id === 'vol') return setVolume(e.target.value / 100); if (e.target.id === 'q') { clearTimeout(timer); const q = e.target.value; timer = setTimeout(() => send({ t: 'search', q }), 350); } });
 app.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const v = b.dataset.v;
@@ -442,7 +456,9 @@ app.addEventListener('click', async e => {
     case 'stop': return send({ t: 'stop' });
     case 'ans': if (myPick !== null) return; myPick = +v; send({ t: 'answer', v: S.round.options[v], ms: elapsed() }); b.classList.add('mine'); app.querySelectorAll('.ans button').forEach(x => { x.disabled = true; }); return;
     case 'malus': return send({ t: 'malus', to: v });
-    case 'mute': muted = !muted; au.muted = muted; clipSay(muted || !au.ended ? 'mute' : 'unMute'); mem.set('muted', muted ? '1' : '0'); return render(true);
+    case 'mute': if (!iOS && innerWidth < 900) { volOpen = !volOpen; $('.vol').classList.toggle('open', volOpen); return; } // téléphone : le bouton ouvre le curseur
+      if (muted && !vol) { vol = 0.5; mem.set('vol', vol); au.volume = vol; }
+      muted = !muted; au.muted = muted; clipSay(muted || !au.ended ? 'mute' : 'unMute'); mem.set('muted', muted ? '1' : '0'); return render(true);
     case 'sound': play(); return render(true);
     case 'again': if (S.round.sing.write) return hearIntro(); b.remove(); return send({ t: 'again' });
     case 'done': b.disabled = true; return send({ t: 'done' });
