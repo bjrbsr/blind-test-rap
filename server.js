@@ -12,8 +12,8 @@ const SPEED = Number(process.env.SPEED || 1); // sert aux tests
 const YT = process.env.YOUTUBE_KEY || ''; // facultatif : affiche le clip à la réponse
 const YT_API = process.env.YOUTUBE_API || 'https://www.googleapis.com/youtube/v3';
 const T = { prepare: 3500, reveal: 7000, clip: 15000, pick: 15000, grace: 350 };
-const TIMES = { rapide: [10, 15, 20, 28], expert: [20, 30, 45, 60], paroles: [5, 10, 15], ecrire: [20, 30, 45] };
-const USUAL = { rapide: 20, expert: 30, paroles: 10, ecrire: 30 };
+const TIMES = { rapide: [10, 15, 20, 28], expert: [10, 15, 20, 28], paroles: [5, 10, 15], ecrire: [20, 30, 45] };
+const USUAL = { rapide: 20, expert: 20, paroles: 10, ecrire: 30 };
 const MAX_PLAYERS = 12;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const wait = ms => sleep(ms / SPEED);
@@ -140,14 +140,19 @@ const says = (v, target) => forms(target).some(f => near(v, f));
 const inside = (v, target) => forms(target).some(f => norm(f).length >= 4 && norm(v).includes(norm(f))); // "PNL deux frères" d'un coup
 
 /* ---------- Clips YouTube (100 recherches gratuites par jour) ---------- */
-let clipsPausedUntil = 0;
+let searchPausedUntil = 0, ytPausedUntil = 0;
 const MIN_SUBS = 20000;
 const unescape = s => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-async function youtube(path, params) {
+async function yt(path, params) {
+  if (Date.now() < (path === 'search' ? searchPausedUntil : ytPausedUntil)) throw new Error('YouTube en pause : ' + path);
   const r = await fetch(`${YT_API}/${path}?${new URLSearchParams({ ...params, key: YT })}`, { signal: AbortSignal.timeout(6000) });
-  if (!r.ok) { if (r.status === 403 || r.status === 429) clipsPausedUntil = Date.now() + 36e5; throw new Error('YouTube ' + r.status); }
-  return (await r.json()).items || [];
+  if (!r.ok) {
+    if (r.status === 403 || r.status === 429) { if (path === 'search') searchPausedUntil = Date.now() + 36e5; else ytPausedUntil = Date.now() + 6e5; }
+    throw new Error(`YouTube ${r.status} (${path})`);
+  }
+  return r.json();
 }
+const youtube = async (path, params) => (await yt(path, params)).items || [];
 // La chaîne doit porter le nom de l'artiste et rien d'autre que « officiel », « VEVO », « TV »...
 // « Jul Fan », « Best of PNL » ou « Rap Clips FR » sont donc refusées.
 const CHANNEL = { soprano: ['sopranopsy4', 'sopranopsy4delarime'], gims: ['maitregims'], damso: ['thedamso'] };
@@ -159,32 +164,73 @@ function ownChannel(channel, names) {
     return /^(officielle|officiel|official|vevo|tv|music|musique|chaine|channel|rappeur|\d{2,3})*$/.test(ch.slice(0, at) + ch.slice(at + a.length));
   }));
 }
+// Les chaînes d'un artiste, trouvées par leur adresse (@damsovevo, @niskaofficiel...). Ça ne compte pas dans les 100 recherches.
+const learned = new Map(); // chaînes apprises grâce aux recherches
+function channelsOf(name) {
+  return cached('c' + norm(name), async () => {
+    const bases = [...new Set([...forms(name).map(norm), ...(CHANNEL[norm(name)] || [])])].filter(b => b.length > 1);
+    const found = await Promise.all(bases.flatMap(b => ['', 'vevo', 'officiel', 'official', 'tv', 'music'].map(x => b + x)).filter(h => h.length > 2)
+      .map(h => youtube('channels', { part: 'snippet,statistics', forHandle: '@' + h })));
+    return [...new Set(found.flat().filter(c => Number(c.statistics.subscriberCount) >= MIN_SUBS && ownChannel(unescape(c.snippet.title), [name])).map(c => c.id))];
+  }, 24 * 7);
+}
+// Toutes les vidéos d'une chaîne, 500 au plus.
+const uploads = id => cached('u' + id, async () => {
+  const all = []; let page = '';
+  for (let n = 0; n < 10; n++) {
+    const d = await yt('playlistItems', { part: 'snippet', playlistId: 'UU' + id.slice(2), maxResults: '50', ...(page ? { pageToken: page } : {}) });
+    for (const v of d.items || []) all.push({ id: v.snippet.resourceId.videoId, title: unescape(v.snippet.title), channel: unescape(v.snippet.channelTitle), by: id });
+    if (!(page = d.nextPageToken)) break;
+  }
+  return all;
+}, 48);
+const NOT_CLIP = /\b(audio|visuali[sz]er|cover|lyrics?|paroles|karaok[eé]|reprise|type beat|instru\w*|remix|live|r[eé]action|making[ -]of|teaser|extrait|trailer|sped|slowed|8d|freestyle|planet[e]? rap|shorts?|interview|concert|album|tracklist|bonus|behind|coulisses)\b/i;
+// Le titre du morceau doit être un bout entier du titre de la vidéo : « XS » ne doit pas tomber sur « Taxs ».
+function sameSong(video, title) {
+  const parts = video.replace(/[([].*?[)\]]/g, ' ').replace(/\b(feat|ft)\b.*$/i, ' ').replace(/\b(clip|video) (officiel|official)\w*.*$/i, ' ').split(/\s+[-–—|:]+\s+|\s*[-–—|:]+\s+|["“”«»]/).map(norm);
+  return parts.some(x => x === title || (title.length >= 6 && (x.startsWith(title) || x.endsWith(title))));
+}
+async function bestClip(list, track, seconds) {
+  const title = norm(forms(track.title)[1] || track.title), good = [];
+  for (const v of list) {
+    if (/ - topic$/i.test(v.channel) || !ownChannel(v.channel, track.names) || !sameSong(v.title, title)) continue;
+    if (NOT_CLIP.test(v.title) && !NOT_CLIP.test(track.title)) continue;
+    good.push({ id: v.id, by: v.by, label: `${v.title} | ${v.channel}`, score: /clip|official|officiel/i.test(v.title) ? 2 : 1 });
+  }
+  if (!good.length) return null;
+  good.splice(15);
+  for (const v of await youtube('videos', { part: 'contentDetails,status', id: good.map(g => g.id).join(',') })) {
+    const m = v.contentDetails.duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/), g = good.find(x => x.id === v.id);
+    if (!g) continue;
+    g.ok = !v.status || v.status.embeddable !== false;
+    if (m) g.long = (m[1] || 0) * 3600 + (m[2] || 0) * 60 + Number(m[3] || 0);
+    if (seconds && g.long) { g.gap = g.long - seconds; if (Math.abs(g.gap) <= 3) g.score += 3; else if (g.gap < -20) g.score -= 3; if (g.long < 75) g.ok = false; }
+  }
+  // Une copie peut prendre le nom de l'artiste, pas ses abonnés.
+  const subs = Object.fromEntries((await youtube('channels', { part: 'statistics', id: [...new Set(good.map(g => g.by))].join(',') })).map(c => [c.id, Number(c.statistics.subscriberCount) || 0]));
+  for (const g of good) g.subs = subs[g.by] || 0;
+  return good.filter(g => g.ok && g.subs >= MIN_SUBS && /^[\w-]{11}$/.test(g.id)).sort((a, b) => b.score - a.score || b.subs - a.subs)[0] || null;
+}
 function findClip(track, seconds) {
-  if (!YT || Date.now() < clipsPausedUntil) return Promise.resolve(null);
+  if (!YT) return Promise.resolve(null);
   return cached('y' + track.id, async () => {
-    const items = await youtube('search', { part: 'snippet', type: 'video', maxResults: '15', videoEmbeddable: 'true', regionCode: 'FR', q: `${track.artist} ${track.title} clip officiel` });
-    const title = norm(forms(track.title)[1] || track.title);
-    const good = [];
-    for (const v of items) {
-      const t = unescape(v.snippet.title), channel = unescape(v.snippet.channelTitle);
-      if (!norm(t).includes(title) || / - topic$/i.test(channel) || !ownChannel(channel, track.names)) continue;
-      if (/\b(audio|visuali[sz]er|cover|lyrics?|paroles|karaok[eé]|reprise|type beat|instru\w*|remix|live|r[eé]action|making[ -]of|teaser|extrait|trailer|sped|slowed|8d|freestyle|planet[e]? rap)\b/i.test(t) && !/\b(live|remix|freestyle)\b/i.test(track.title)) continue;
-      good.push({ id: v.id.videoId, by: v.snippet.channelId, label: `${t} | ${channel}`, score: /clip|official|officiel/i.test(t) ? 2 : 1 });
+    let best = null, how = 'chaîne', sure = true;
+    try {
+      const own = [...new Set((await Promise.all(track.names.slice(0, 3).map(async n => [...await channelsOf(n), ...(learned.get(norm(n)) || [])]))).flat())];
+      best = await bestClip((await Promise.all(own.map(id => uploads(id).catch(() => [])))).flat(), track, seconds);
+    } catch (e) { console.log(e.message); sure = false; }
+    if (!best) {
+      how = 'recherche';
+      try {
+        const items = await youtube('search', { part: 'snippet', type: 'video', maxResults: '15', videoEmbeddable: 'true', regionCode: 'FR', q: `${track.artist} ${track.title} clip officiel` });
+        best = await bestClip(items.map(v => ({ id: v.id.videoId, title: unescape(v.snippet.title), channel: unescape(v.snippet.channelTitle), by: v.snippet.channelId })), track, seconds);
+        if (best) for (const n of track.names) if (ownChannel(best.label.split(' | ').pop(), [n])) learned.set(norm(n), new Set([...(learned.get(norm(n)) || []), best.by]));
+      } catch (e) { sure = false; if (!/pause/.test(e.message)) console.log(e.message); }
     }
-    if (good.length) {
-      const long = await youtube('videos', { part: 'contentDetails', id: good.map(g => g.id).join(',') });
-      for (const v of long) { const m = v.contentDetails.duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/), g = good.find(x => x.id === v.id); if (m && g) g.long = (m[1] || 0) * 3600 + (m[2] || 0) * 60 + Number(m[3] || 0); }
-      for (const g of good) if (seconds && g.long) { g.gap = g.long - seconds; if (Math.abs(g.gap) <= 3) g.score += 3; else if (g.gap < -20) g.score -= 3; }
-    }
-    if (good.length) { // une copie peut prendre le nom de l'artiste, pas ses abonnés
-      const stats = await youtube('channels', { part: 'statistics', id: [...new Set(good.map(g => g.by))].join(',') });
-      const subs = Object.fromEntries(stats.map(c => [c.id, Number(c.statistics.subscriberCount) || 0]));
-      for (const g of good) g.subs = subs[g.by] || 0;
-    }
-    const best = good.filter(g => g.subs >= MIN_SUBS && /^[\w-]{11}$/.test(g.id)).sort((a, b) => b.score - a.score || b.subs - a.subs)[0];
-    console.log(`Clip : ${track.artist} - ${track.title} => ${best ? `${best.label} (${best.subs} abonnés, écart ${best.gap} s)` : 'aucun, pochette'}`);
+    console.log(`Clip : ${track.artist} - ${track.title} => ${best ? `${best.label} (${how}, ${best.subs} abonnés, écart ${best.gap} s)` : 'aucun, pochette' + (sure ? '' : ' (recherche indisponible)')}`);
+    if (!best && !sure) throw new Error('sans réponse'); // on réessaiera plus tard
     return best ? { id: best.id, exact: best.gap !== undefined && Math.abs(best.gap) <= 3 } : null;
-  }, 24 * 7).catch(e => { console.log(e.message); return null; });
+  }, 24 * 7).catch(() => null);
 }
 
 /* ---------- Termine les paroles : où couper, et quels mots montrer ---------- */
@@ -310,7 +356,7 @@ async function readyClip(track, now, language) {
   const clip = await findClip(track, now.duration);
   if (!clip) return null;
   const w = GROQ ? await locate(track, now, language).catch(() => null) : null;
-  return { ...clip, at: w ? w.d : null };
+  return { ...clip, at: w ? w.d : 48 }; // les extraits Deezer mesurés commencent tous vers 48 s
 }
 
 /* ---------- Salons ---------- */
@@ -342,7 +388,7 @@ class Room {
           voters: r.write ? [] : this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok, sent: r.texts.has(p.id), count: r.texts.size,
           results: this.state === 'reveal' && r.write ? [...r.texts].map(([id, x]) => ({ id, points: x.points, share: Math.round(x.share * 100) })) : null,
           mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id),
-        cover: r.lyrics ? null : r.track.cover, // affichée floue pendant la musique
+        cover: r.lyrics ? null : r.track.cover, shots: r.shots || null, // images floues pendant la musique
         need: r.need, got: r.need ? this.got(p.id) : null,
         reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
@@ -432,7 +478,8 @@ class Room {
     let misses = 0;
     while (this.n < this.total && bag.length && alive()) {
       const track = bag.shift();
-      const now = await deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
+      const got = this.ahead && this.ahead.track === track ? this.ahead : this.prepare(track, theme);
+      const now = await got.now;
       if (!alive()) return;
       if (!now || !now.preview) { if (this.n + bag.length < this.total) this.total = this.n + bag.length; continue; }
       this.phrase = null; this.now = now; this.language = theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr';
@@ -447,7 +494,8 @@ class Room {
       }
       this.recent = [...this.recent, track.id].slice(-120);
       this.n++;
-      await this.playRound(track, now.preview, pool, !!theme.custom, alive);
+      this.ahead = bag.length && this.n < this.total ? this.prepare(bag[0], theme) : null; // le clip suivant se cherche pendant qu'on joue
+      await this.playRound(track, now.preview, pool, !!theme.custom, alive, got.clip);
       if (!alive()) return;
     }
     this.state = 'end'; this.round = null;
@@ -455,10 +503,18 @@ class Room {
     this.sync();
   }
 
-  async playRound(track, preview, pool, single, alive) {
+  prepare(track, theme) {
+    const now = deezer(`/track/${track.id}`).catch(() => null); // lien d'extrait neuf : il expire vite
+    const guess = this.settings.clip && ['rapide', 'expert'].includes(this.settings.game);
+    return { track, now, clip: guess ? now.then(x => x && x.preview ? readyClip(track, x, theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr') : null).catch(() => null) : null };
+  }
+  async playRound(track, preview, pool, single, alive, clip) {
     if (['paroles', 'ecrire'].includes(this.settings.game)) return (await this.singRound(track, preview, alive)) && this.reveal();
     const expert = this.settings.game === 'expert';
-    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null };
+    const ready = clip ? await Promise.race([clip, wait(9000)]) : null; // le clip sert dès la question : on l'attend un peu
+    if (!alive()) return;
+    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, clip: ready || null, shots: ready ? ready.id : null };
+    if (clip && !ready) clip.then(c => { if (c && !r.clip) r.clip = c; });
     if (expert) {
       const alb = norm(track.album), len = alb.length;
       const bonus = len >= 3 && len <= 32 && alb !== norm(track.title) && !alb.includes(norm(track.title)) && rnd(3) === 0; // environ une musique sur trois
@@ -466,7 +522,6 @@ class Room {
       r.found = new Map();
       r.q = { ask: bonus ? 'Bonus album !' : single ? 'Quel est le titre ?' : 'Titre et artiste ?', answer: track.title };
     } else r.q = makeQuestion(track, pool, this.settings.mode, single);
-    if (this.settings.clip) readyClip(track, this.now, this.language).then(c => { r.clip = c; });
     this.state = 'prepare'; this.sync();
     await wait(T.prepare);
     if (!alive()) return;

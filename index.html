@@ -29,7 +29,7 @@ label{font-weight:700;display:grid;gap:6px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.push{margin-left:auto}
 .msg{background:var(--pan);border-radius:6px;padding:12px 14px;font-weight:600}
 .small{font-size:15px;min-height:44px;padding:4px 12px}
-@keyframes net{from{filter:blur(26px)}}
+@keyframes net{from{filter:blur(26px)}}@keyframes clair{from{filter:blur(calc(var(--k0,0)*var(--w)))}}
 /* accueil, attente, fin */
 .duo{flex:1;display:grid;gap:28px;align-content:center;align-items:center}
 .giant{font-size:clamp(50px,17.5vw,88px);line-height:.92;letter-spacing:-.03em}.home .giant{animation:net 1.1s ease-out}
@@ -58,7 +58,10 @@ label{font-weight:700;display:grid;gap:6px}
 .g .mid{--w:min(58vw,25dvh)}
 .cov{width:var(--w);aspect-ratio:1;border-radius:6px;overflow:hidden;background:#16181e;display:grid;place-items:center;font-size:calc(var(--w)*.42);font-weight:900;font-stretch:125%;line-height:1;color:var(--or)}
 .cov img{display:block;width:100%;height:100%;object-fit:cover}
-.fog img{transform:scale(calc(1 + var(--k)*1.5));filter:blur(calc(var(--k)*var(--w))) grayscale(var(--g))}
+.cov{--b:var(--w)}.clip{--b:calc(var(--w)/1.78)}.blur{width:100%;height:100%}
+.fog .blur{transform:scale(calc(1 + var(--k)*1.5));filter:blur(calc(var(--k)*var(--b))) grayscale(var(--g))}
+.shots{position:relative;overflow:hidden;background:center/cover}.shots img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hd{width:100%;display:grid;gap:10px;align-content:end}.hd .time{width:100%}
 .time{width:var(--w);display:flex;gap:14px;align-items:center}.time i{flex:1;height:10px;border-radius:5px;background:#24272f;overflow:hidden}.time i::after{content:'';display:block;height:100%;background:var(--or);transform:scaleX(var(--p,1));transform-origin:left}
 .time b{font-size:38px;line-height:1;font-weight:900;font-stretch:125%;font-variant-numeric:tabular-nums;min-width:1.5em;text-align:right}.time.hide{visibility:hidden}
 .ask{grid-area:b;display:grid;gap:12px;align-content:end}.ask h2{font-size:clamp(24px,7.4vw,34px)}
@@ -75,10 +78,11 @@ label{font-weight:700;display:grid;gap:6px}
 .pick button.no{background:var(--pan);color:var(--txt)}
 /* titre et artiste */
 .ttl{font-size:72px;line-height:.95;letter-spacing:-.03em;width:100%}.who{width:100%;display:grid;gap:8px}.who b{font-size:42px;line-height:1;font-weight:900;font-stretch:125%;color:var(--or);overflow-wrap:break-word}
-.mid.t{justify-items:stretch}.mid.t .cov{justify-self:center}.net .cov{animation:net .7s ease-out}
+.mid.t{justify-items:stretch}.mid.t .cov{justify-self:center}.net .cov .blur{animation:clair .7s ease-out}
 .who .time b{font-size:38px;color:var(--txt)}.wide .mid{--w:min(100vw - 40px,38dvh)}.lead{display:grid;gap:8px}
-.clip{margin:0 -20px}.clip iframe{display:block;width:100%;aspect-ratio:16/9;min-height:200px;border:0;background:#000}
-@media(max-width:899px){.game .ask{position:sticky;bottom:0;margin:0 -20px -24px;padding:10px 20px 20px;background:var(--bg);z-index:1}}
+.hasclip .mid{--w:100vw}
+.clip{width:var(--w);margin-inline:calc((100% - var(--w))/2);aspect-ratio:16/9;overflow:hidden;background:#101217;display:grid;place-items:center;font-size:calc(var(--w)*.26);font-weight:900;font-stretch:125%;line-height:1;color:var(--or)}.clip iframe{display:block;width:100%;height:100%;min-height:200px;border:0}
+@media(max-width:899px){.hasclip.g .mid{--w:min(100vw,58dvh)}.game .ask{position:sticky;bottom:0;margin:0 -20px -24px;padding:10px 20px 20px;background:var(--bg);z-index:1}}
 @media(max-width:899px) and (max-height:760px){.mid{--w:min(100vw - 40px,39dvh);gap:10px}.wide .mid{--w:27dvh}.ttl{font-size:54px}.who b{font-size:34px}.lyr .ppl li{padding:4px 0}.who{gap:5px}.game{gap:8px 16px}.ans button{min-height:54px}}
 @media(min-width:900px){
 main{padding:22px 24px}
@@ -93,10 +97,10 @@ main{padding:22px 24px}
 form.ans{grid-template-columns:1fr 170px}.ask .act{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap}.ask .act button{min-width:150px}.ask .act .pick{flex:0 1 460px}.ask .main{width:auto}.ask .ppl{width:min(300px,100%)}.ask .ppl li{padding:2px 0;border:0}
 .game.wide{grid-template:"s r" auto "c c" 1fr "b b" auto/1fr auto}.wide .side{display:flex;gap:28px;align-items:center}.wide .strip{flex-direction:row;gap:22px;flex-wrap:wrap}.wide .strip em{margin:0}.wide .strip small{width:auto;margin:0}.wide .acts{flex-direction:row}
 .wide .mid{--w:min(42vw,100dvh - 256px);grid-template:"c t" auto "c w" auto/auto 1fr;gap:22px 48px;align-content:center}.wide .cov{grid-area:c}.wide .ttl{grid-area:t;align-self:end;font-size:140px}.wide .who{grid-area:w;align-content:start;gap:12px}.wide .who b{font-size:70px}.wide .who p{font-size:20px}.wide .time{width:100%;max-width:520px}
-.hasclip .mid{--w:min(100vw - 436px,(100dvh - 260px)*1.7778);width:var(--w);margin:auto;grid-template:"t w" auto "c c" auto/1fr auto;gap:12px 28px;align-items:end}.hasclip .ttl{grid-area:t;font-size:104px}.hasclip .who{grid-area:w;text-align:right;max-width:calc(var(--w)*.42);gap:6px}.hasclip .who b{font-size:50px}.clip{grid-area:c;margin:0}
+.hasclip .mid{--w:min(100vw - 436px,(100dvh - 260px)*1.7778);width:var(--w);margin:auto;grid-template:"t w" auto "c c" auto/1fr auto;gap:12px 28px;align-items:end}.hasclip .ttl{grid-area:t;font-size:104px}.hasclip .who{grid-area:w;text-align:right;max-width:calc(var(--w)*.42);gap:6px}.hasclip .who b{font-size:50px}.clip{grid-area:c;margin:0;width:100%;border-radius:6px}.hasclip .hd{grid-area:t;grid-column:1/-1;min-height:70px}
 .hasclip.lyr .mid{--w:min(100vw - 436px,(100dvh - 300px)*1.7778)}
 }
-@media(orientation:landscape) and (max-height:480px) and (max-width:899px){.hasclip{grid-template:"s c" auto "b c" 1fr/1fr auto}.hasclip .acts,.hasclip .strip{display:none}.hasclip .mid{--w:min(66vw,(100dvh - 32px)*1.7778);width:var(--w);align-content:start}.hasclip .clip{order:-1;margin:0}.hasclip .ttl{font-size:30px}.hasclip .who b{font-size:22px}}
+@media(orientation:landscape) and (max-height:480px) and (max-width:899px){.hasclip{grid-template:"s c" auto "b c" 1fr/1fr auto}.hasclip .acts,.hasclip .strip{display:none}.hasclip .mid{--w:min(66vw,(100dvh - 32px)*1.7778);width:var(--w);align-content:start}.hasclip .clip{order:-1;margin:0}.hasclip .hd{order:-2}.hasclip .ttl{font-size:30px}.hasclip .who b{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -179,9 +183,8 @@ setInterval(() => { const i = $('.clip iframe'); if (i && sync) i.contentWindow.
 function state(m) {
   const old = S; S = m;
   const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
-  if (r && r.cover) new Image().src = r.cover; // prête avant le début de la musique
+  if (r && r.cover && (!old || !old.round || old.round.cover !== r.cover)) { new Image().src = r.cover; if (r.shots) for (const n of SHOTS) new Image().src = shot(r.shots, n); } // prêtes avant le début de la musique
   if (fresh) { handed = 0; myPick = null; t0 = 0; blocked = false; }
-  if (r) au.loop = m.state !== 'reveal' && r.seconds > 30;
   if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.volume = 1; au.load(); }
   if (m.state === 'sing' || m.state === 'check') endAt = performance.now() + r.left;
   if (m.state === 'play') { endAt = performance.now() + r.left; if (!old || old.state !== 'play') play(); }
@@ -200,14 +203,26 @@ function state(m) {
   if (m.state === 'reveal') handOver();
 }
 
-// Pochette floue pendant la musique : illisible au début, nette à la toute fin.
+// Clip ou pochette floue pendant la musique : illisible au début, net à la toute fin.
+const passed = () => S.state !== 'play' ? 0 : Math.min(1, Math.max(0, 1 - (endAt - performance.now()) / S.round.span)); // part du temps écoulé
 function fog() {
-  const r = S.round, x = Math.min(1, Math.max(0, 1 - (endAt - performance.now()) / r.span)); // part du temps écoulé
-  const k = r.need ? 0.16 - 0.08 * x : BLUR(x); // « Sans aide » : elle reste floue jusqu'au bout
-  return [k, r.need ? 1 : Math.max(0, 1 - x * 1.25)];
+  const x = passed();
+  return [0.17 * Math.pow(1 - x, S.round.need ? 1 : 1.35), Math.max(0, 1 - x * 1.25)]; // « Sans aide » : le flou tient plus longtemps
 }
-const BLUR = x => 0.17 * Math.pow(1 - x, 1.35);
-const cover = (src, alt = '', cls = '') => `<div class="cov ${cls}" ${cls ? (([k, g]) => `style="--k:${k.toFixed(4)};--g:${g.toFixed(2)}"`)(fog()) : ''}>${src ? `<img alt="${esc(alt)}" src="${esc(src)}">` : ''}</div>`;
+let lastK = 0;
+function paint() {
+  const c = S && S.round && $('.fog'); if (!c) return;
+  const [k, g] = fog(), x = passed(), im = c.querySelectorAll('.shots img'); lastK = k;
+  c.style.setProperty('--k', k.toFixed(4)); c.style.setProperty('--g', g.toFixed(2));
+  im.forEach((e, i) => { // les images du clip se succèdent en glissant
+    const z = Math.max(-1, Math.min(1.4, x * im.length - i));
+    e.style.opacity = i ? Math.max(0, Math.min(1, z / 0.35)) : 1;
+    e.style.transform = `translateX(${((i % 2 ? 1 : -1) * z * 2.4).toFixed(2)}%) scale(${(1.13 + 0.05 * z).toFixed(4)})`;
+  });
+}
+const SHOTS = [3, 2, 1], shot = (id, n) => `https://i.ytimg.com/vi/${id}/hq${n}.jpg`;
+const shots = r => `<div class="clip fog"><div class="blur shots" style="background-image:url(${esc(r.cover)})">${SHOTS.map(n => `<img alt="" src="${esc(shot(r.shots, n))}" onerror="this.remove()">`).join('')}</div></div>`;
+const cover = (src, alt = '', cls = '') => `<div class="cov ${cls}">${src ? `<div class="blur"><img alt="${esc(alt)}" src="${esc(src)}"></div>` : ''}</div>`;
 const time = hide => `<div class="time ${hide ? 'hide' : ''}"><i></i><b></b></div>`;
 const heads = (title, artist, more = '') => `<h1 class="ttl">${esc(title)}</h1><div class="who"><b>${esc(artist)}</b>${more}</div>`;
 // Titre et artiste aussi gros que possible : on réduit jusqu'à ce que ça rentre.
@@ -270,9 +285,10 @@ const soundOn = () => blocked ? '<button type="button" class="main" data-act="so
 function game() {
   const r = S.round, v = r.reveal, boss = S.host === S.you;
   if (r.sing && !v) return singing(r, boss);
-  if (S.state === 'prepare') return frame(r.options ? '' : 'g', `<div class="mid"><div class="cov">${r.n}</div>${time(true)}</div>`, lead('Prépare-toi', `<p class="dim">${r.need ? (r.need.includes('album') ? 'Bonus : l\'album rapporte 2 points.' : 'Écris tout ce que tu reconnais.') : r.options ? 'Quatre choix, un seul essai.' : 'Réponse à écrire, essais illimités.'}</p>`));
+  if (S.state === 'prepare') return frame((r.options ? '' : 'g ') + (r.shots ? 'hasclip' : ''), r.shots ? `<div class="mid t"><div class="hd">${time(true)}</div><div class="clip">${r.n}</div></div>` : `<div class="mid"><div class="cov">${r.n}</div>${time(true)}</div>`, lead('Prépare-toi', `<p class="dim">${r.need ? (r.need.includes('album') ? 'Bonus : l\'album rapporte 2 points.' : 'Écris tout ce que tu reconnais.') : r.options ? 'Quatre choix, un seul essai.' : 'Réponse à écrire, essais illimités.'}</p>`));
   const field = ph => `<form id="gf" class="ans" autocomplete="off"><input id="gapin" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse" placeholder="${ph}"><button>Valider</button></form>`;
-  if (!v) return frame(r.options ? '' : 'g', `<div class="mid">${cover(r.cover, 'Pochette floutée', 'fog')}${time()}${r.gap ? `<div class="gap" aria-label="Réponse à trous">${[...r.gap].map(c => c === '_' ? '<u></u>' : esc(c)).join('')}</div>` : ''}</div>`,
+  const hole = r.gap ? `<div class="gap" aria-label="Réponse à trous">${[...r.gap].map(c => c === '_' ? '<u></u>' : esc(c)).join('')}</div>` : '';
+  if (!v) return frame((r.options ? '' : 'g ') + (r.shots ? 'hasclip' : ''), r.shots ? `<div class="mid t"><div class="hd">${hole}${time()}</div>${shots(r)}</div>` : `<div class="mid">${cover(r.cover, 'Pochette floutée', 'fog')}${time()}${hole}</div>`,
     lead(r.locked ? 'Raté, attends la suite' : esc(r.ask), r.need ? `<ul class="need">${chips()}</ul>` : '') + soundOn()
     + (r.options ? `<div class="ans four">${r.options.map((o, i) => `<button type="button" data-act="ans" data-v="${i}" class="${myPick === i ? (r.locked ? 'bad' : 'mine') : ''}" ${r.locked || myPick !== null ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>`
     : field(r.need ? (r.need.includes('artiste') ? 'Titre ou artiste' : 'Titre') + (r.need.includes('album') ? ', ou album' : '') : 'Ta réponse')));
@@ -281,7 +297,7 @@ function game() {
   const malus = pick ? 'À qui tu donnes +1 malus ?' : v.malusTo && !(r.sing && r.sing.write) ? `+1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking ? 'Le malus arrive...' : '';
   const names = heads(v.title, v.artist, `<p class="dim">${esc(v.album)}${v.year ? ', ' + v.year : ''}</p>`);
   const mid = v.clip ? `${names.replace('<div class="who">', `<div class="clip"><iframe title="Clip de ${esc(v.title).replace(/\$/g, '')}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip.id)}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&rel=0${r.sing ? '&cc_load_policy=1&cc_lang_pref=fr' : ''}&start=${v.clip.at === null ? 35 : Math.max(0, Math.floor(v.clip.at + (r.sing ? r.sing.cut : au.currentTime) + 1))}"></iframe></div><div class="who">`)}` : cover(v.cover, 'Pochette de ' + v.album) + names;
-  return frame((v.clip ? 'hasclip' : 'wide') + (r.sing ? ' lyr' : ''), `<div class="mid t ${v.clip || r.sing ? '' : 'net'}">${mid}</div>`,
+  return frame((v.clip ? 'hasclip' : 'wide') + (r.sing ? ' lyr' : ''), `<div class="mid t ${v.clip || r.sing ? '' : 'net'}" style="--k0:${lastK.toFixed(3)}">${mid}</div>`,
     `<div class="lead"><p role="status"><strong>${said}</strong>${malus ? '<br>' + malus : ''}</p>${r.sing && r.sing.write ? typed(r.sing.mine) : ''}${r.need ? `<ul class="need">${chips()}</ul>` : ''}</div>
     ${r.sing && r.sing.write ? `<ul class="ppl">${[...r.sing.results].sort((a, b) => b.points - a.points || b.share - a.share).map(x => `<li>${esc(nameOf(x.id))}<em>${x.share} %, +${x.points}</em></li>`).join('')}</ul>` : ''}
     <div class="act">${v.link ? `<a href="${esc(v.link)}" target="_blank" rel="noopener">Écouter sur Deezer</a>` : ''}${pick ? `<div class="pick">${others.map(p => `<button type="button" data-act="malus" data-v="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : boss ? '<button type="button" class="main" data-act="next">Musique suivante</button>' : ''}</div>`);
@@ -335,7 +351,7 @@ function render(force) {
   app.innerHTML = !S ? home() : S.state === 'lobby' ? lobby() : S.state === 'loading' ? `<div class="load"><h1 style="font-size:clamp(34px,6vw,64px)">On prépare les musiques</h1><div class="bar"><b style="width:${S.progress * 100}%"></b></div></div>` : S.state === 'end' ? end() : game();
   if (key === screen) app.querySelectorAll('input').forEach(i => { if (keep[i.id] !== undefined) i.value = keep[i.id]; if (i.id === focus) i.focus(); });
   else { scrollTo(0, 0); const g = $('#gapin'); if (g) g.focus({ preventScroll: true }); }
-  screen = key; fit();
+  screen = key; fit(); paint();
 }
 function tick() {
   requestAnimationFrame(tick);
@@ -346,7 +362,7 @@ function tick() {
   const d = $('.time'), left = Math.max(0, endAt - performance.now()); if (!d) return;
   d.style.setProperty('--p', left / S.round.span);
   const n = String(Math.ceil(left / 1000)), b = d.querySelector('b'); if (b.textContent !== n) b.textContent = n;
-  const c = $('.fog'); if (c) { const [k, g] = fog(); c.style.setProperty('--k', k.toFixed(4)); c.style.setProperty('--g', g.toFixed(2)); }
+  paint();
 }
 function join(create) {
   const name = $('#name').value.trim(), code = invited && !$('#code') ? invited : ($('#code') ? $('#code').value.trim() : '');
