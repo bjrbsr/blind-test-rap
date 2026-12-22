@@ -238,7 +238,8 @@ const GROQ = process.env.GROQ_KEY || ''; // facultatif : sans clé, la coupure e
 const GROQ_API = process.env.GROQ_API || 'https://api.groq.com/openai/v1';
 const LYRICS_API = process.env.LYRICS_API || 'https://lrclib.net/api'; // base ouverte de paroles minutées ligne par ligne
 const LYRICS_UA = 'BlindTestRap/1.0 (https://blind-test-rap.onrender.com)';
-let earsPausedUntil = 0;
+const EARS = { 'whisper-large-v3': 0, 'whisper-large-v3-turbo': 0 }; // modèle -> en pause jusqu'à (chacun a son petit quota gratuit par jour)
+const START = 48; // les extraits Deezer commencent à 48 s : c'est la position utilisée quand on ne peut pas écouter
 const bare = w => String(w || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
 
 // "[01:23.45] texte" -> lignes avec leur moment dans la chanson. Les ad-libs entre parenthèses sont ignorés.
@@ -267,13 +268,14 @@ function findOffset(heard, lines) {
     for (const x of close.sort((a, b) => Math.abs(a.d - v.d) - Math.abs(b.d - v.d))) if (!seen.has(x.k)) { seen.add(x.k); p += x.p; used.push(x.d); }
     if (!best || p > best.p) best = { p, n: seen.size, d: used.sort((a, b) => a - b)[used.length >> 1] };
   }
+  // Un refrain revient plusieurs fois : si la position habituelle colle presque aussi bien, c'est elle.
+  const usual = new Map(); for (const v of votes) if (Math.abs(v.d - START) < 3) usual.set(v.k, v.d);
+  if (best && Math.abs(best.d - START) >= 3 && usual.size >= Math.max(6, best.n * 0.7)) { const ds = [...usual.values()].sort((a, b) => a - b); best = { n: usual.size, d: ds[ds.length >> 1] }; }
   const useful = heard.filter(h => norm(h.t).length > 2).length;
   return best && best.n >= 6 && best.n >= useful * 0.25 ? best.d : null; // sinon, calage pas assez sûr
 }
 // Choisit une ligne entière, jamais un morceau de ligne, et coupe juste avant son premier mot.
-function chooseLine(heard, lines) {
-  const d = findOffset(heard, lines);
-  if (d === null) return null;
+function chooseLine(heard, lines, d) {
   let best = null, top = -Infinity;
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i], n = l.w.length, prev = lines[i - 1];
@@ -327,36 +329,46 @@ async function timedLines(track, seconds) {
 }
 // Écoute l'extrait et le situe dans la chanson : { lines, heard, d } (d = début de l'extrait), ou null si ce n'est pas sûr.
 // Renvoie la ligne à chanter, null si les paroles ou le calage ne sont pas sûrs, ou lève une erreur si un service ne répond pas.
-function locate(track, now, language) {
-  if (Date.now() < earsPausedUntil) return Promise.reject(new Error('Écoute en pause'));
-  return cached('w' + track.id, async () => {
-    const say = x => console.log(`Paroles : ${track.artist} - ${track.title} => ${x}`);
-    const lines = await timedLines(track, now.duration);
-    if (!lines || lines.length < 5) { say('pas de paroles minutées'); return null; }
-    const audio = await fetch(now.preview, { signal: AbortSignal.timeout(6000) });
-    if (!audio.ok) throw new Error('Extrait ' + audio.status);
-    const form = new FormData();
-    form.append('file', new Blob([await audio.arrayBuffer()], { type: 'audio/mpeg' }), 'extrait.mp3');
-    form.append('model', 'whisper-large-v3');
-    form.append('response_format', 'verbose_json');
-    form.append('timestamp_granularities[]', 'word');
-    form.append('temperature', '0');
-    if (language) form.append('language', language);
-    const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
-    if (!r.ok) { if (r.status === 429) earsPausedUntil = Date.now() + 60000; if (r.status === 401) earsPausedUntil = Date.now() + 36e5; throw new Error('Groq ' + r.status); }
-    const heard = ((await r.json()).words || []).map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t);
-    const d = findOffset(heard, lines);
+async function locate(track, now, language) {
+  const say = x => console.log(`Paroles : ${track.artist} - ${track.title} => ${x}`);
+  const lines = await cached('t' + track.id, () => timedLines(track, now.duration), 24 * 7);
+  if (!lines || lines.length < 5) { say('pas de paroles minutées'); return null; }
+  const exact = await cached('w' + track.id, async () => {
+    const heard = await hearWords(now, language), d = findOffset(heard, lines);
     say(d === null ? 'calage pas assez sûr' : `extrait calé à ${d.toFixed(1)} s dans la chanson`);
     return d === null ? null : { lines, heard, d };
-  }, 24 * 7);
+  }, 24 * 7).catch(e => { console.log(e.message); return undefined; });
+  if (exact !== undefined) return exact;
+  if (now.duration && now.duration < 85) return null; // morceau trop court pour la position habituelle
+  say(`position habituelle, ${START} s`);
+  return { lines, heard: [], d: START };
 }
-const listen = (track, now, language) => locate(track, now, language).then(w => w && chooseLine(w.heard, w.lines)); // la ligne reste sur le serveur
+// Fait écouter l'extrait : les mots entendus avec leur moment. Lève une erreur si les quotas sont épuisés.
+async function hearWords(now, language) {
+  const model = Object.keys(EARS).find(m => Date.now() > EARS[m]);
+  if (!GROQ || !model) throw new Error('Écoute en pause');
+  const audio = await fetch(now.preview, { signal: AbortSignal.timeout(6000) });
+  if (!audio.ok) throw new Error('Extrait ' + audio.status);
+  const form = new FormData();
+  form.append('file', new Blob([await audio.arrayBuffer()], { type: 'audio/mpeg' }), 'extrait.mp3');
+  form.append('model', model);
+  form.append('response_format', 'verbose_json');
+  form.append('timestamp_granularities[]', 'word');
+  form.append('temperature', '0');
+  if (language) form.append('language', language);
+  const r = await fetch(GROQ_API + '/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + GROQ }, body: form, signal: AbortSignal.timeout(12000) });
+  if (r.ok) return ((await r.json()).words || []).map(x => ({ t: bare(x.word), a: Number(x.start), b: Number(x.end) })).filter(x => x.t);
+  if (r.status === 429) { EARS[model] = Date.now() + Math.min(6 * 36e5, Math.max(60, Number(r.headers.get('retry-after')) || 300) * 1000); console.log(`Quota atteint : ${model}`); return hearWords(now, language); }
+  if (r.status === 401) for (const m in EARS) EARS[m] = Date.now() + 36e5;
+  throw new Error('Groq ' + r.status);
+}
+const listen = (track, now, language) => locate(track, now, language).then(w => w && chooseLine(w.heard, w.lines, w.d)); // la ligne reste sur le serveur
 // Clip prêt à suivre la musique : son identifiant et la position de l'extrait dans la chanson.
 async function readyClip(track, now, language) {
   const clip = await findClip(track, now.duration);
   if (!clip) return null;
-  const w = GROQ ? await locate(track, now, language).catch(() => null) : null;
-  return { ...clip, at: w ? w.d : 48 }; // les extraits Deezer mesurés commencent tous vers 48 s
+  const known = cache.get('w' + track.id), w = known ? await known.p.catch(() => null) : null; // on n'use pas le quota d'écoute pour un clip
+  return { ...clip, at: w ? w.d : START };
 }
 
 /* ---------- Salons ---------- */
@@ -380,17 +392,17 @@ class Room {
     return {
       t: 'state', code: this.code, you: p.id, host: this.host, state: this.state, settings: this.settings, message: this.message,
       progress: this.progress || 0,
-      players: this.players.map(x => ({ id: x.id, name: x.name, wins: x.wins, malus: x.malus, on: !!x.ws, out: !!(r && r.out.has(x.id)), got: r && r.need && this.state !== 'prepare' ? this.got(x.id).length : null })),
+      players: this.players.map(x => ({ id: x.id, name: x.name, wins: x.wins, malus: x.malus, on: !!x.ws, out: !!(r && r.out.has(x.id)), ok: !!(r && r.right && r.right.some(y => y.id === x.id)), got: r && r.need && this.state !== 'prepare' ? this.got(x.id).length : null })),
       round: r && this.state !== 'lobby' ? {
         n: this.n, total: this.total, ask: r.q.ask, options: r.q.options, gap: r.q.gap, preview: r.preview,
         left: ['play', 'sing', 'check'].includes(this.state) ? Math.max(0, r.endsAt - Date.now()) : 0, seconds: this.settings.seconds, span: r.span || this.settings.seconds * 1000,
         sing: r.lyrics ? { write: r.write, hint: ['sing', 'check', 'reveal'].includes(this.state) ? r.hint : null, by: r.singer, cut: r.cut, from: r.phrase ? r.phrase.from : null, replayed: !!r.replayed, title: r.track.title, artist: r.track.names.join(', '), cover: r.track.cover,
           voters: r.write ? [] : this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok, sent: r.texts.has(p.id), count: r.texts.size,
           results: this.state === 'reveal' && r.write ? [...r.texts].map(([id, x]) => ({ id, points: x.points, share: Math.round(x.share * 100) })) : null,
-          mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id),
+          mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id), done: !!r.right && r.right.some(x => x.id === p.id),
         cover: r.lyrics ? null : r.track.cover, shots: r.shots || null, // images floues pendant la musique
         need: r.need, got: r.need ? this.got(p.id) : null,
-        reveal: this.state === 'reveal' ? { id: r.track.id, answer: r.q.answer, skipped: !!r.skipped, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
+        reveal: this.state === 'reveal' ? { id: r.track.id, answer: r.q.answer, skipped: !!r.skipped, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, podium: r.podium || null, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
     };
   }
@@ -488,7 +500,7 @@ class Room {
         if (!alive()) return null;
         if (!now || !now.preview) continue;
         let phrase = null;
-        if (lyrics && GROQ) {
+        if (lyrics) {
           const p = await listen(track, now, language).catch(e => { console.log(e.message); return undefined; });
           if (!alive()) return null;
           if (p === undefined) misses++; else misses = 0;
@@ -544,9 +556,9 @@ class Room {
     clearTimeout(r.timer);
     if (!alive()) return;
     if (r.right.length) {
-      const best = r.right.sort((a, b) => a.ms - b.ms)[0];
-      const w = this.players.find(p => p.id === best.id);
-      if (w) { w.wins++; r.winner = w.id; r.winMs = best.ms; }
+      r.podium = r.right.sort((a, b) => a.ms - b.ms).map((x, i) => ({ ...x, points: [3, 2, 1][i] || 0 })); // 3 points au premier, 2 au deuxième, 1 au troisième
+      for (const x of r.podium) { const p = this.players.find(y => y.id === x.id); if (p) p.wins += x.points; }
+      r.winner = r.podium[0].id; r.winMs = r.podium[0].ms;
     }
     return this.reveal();
   }
@@ -570,7 +582,7 @@ class Room {
     if (!good) {
       if (r.q.options) { // choix multiples : un seul essai. À trous : essais illimités.
         r.out.add(p.id); this.cast({ t: 'out', id: p.id });
-        if (!r.right.length && this.online().every(x => r.out.has(x.id))) r.finish();
+        if (this.answered()) setTimeout(r.finish, T.grace);
       }
       return this.send(p, { t: 'wrong' });
     }
@@ -579,8 +591,10 @@ class Room {
     const ms = Number.isFinite(said) ? Math.min(real, Math.max(said, real - 1500, 0)) : real;
     r.right.push({ id: p.id, ms: Math.round(ms) });
     this.send(p, { t: 'right' });
-    if (r.right.length === 1) setTimeout(r.finish, T.grace);
+    this.cast({ t: 'found', id: p.id });
+    if (this.answered()) setTimeout(r.finish, T.grace); // sinon la musique continue pour les autres
   }
+  answered() { const r = this.round, on = this.online(); return on.length > 0 && on.every(x => r.out.has(x.id) || r.right.some(y => y.id === x.id)); }
   // Partir de rien : 1 point le titre, 1 point l'artiste, 2 points l'album bonus,
   // +1 point et le malus pour le premier qui a le titre et l'artiste.
   expert(p, v, said) {
@@ -701,7 +715,7 @@ wss.on('connection', ws => {
         if (r.singer === me.id) { r.skipped = true; r.finish(); } // le chanteur est parti
         else if (room.state === 'check' && r.votes.size && room.voters().every(x => r.votes.has(x.id))) r.finish();
       } else if (room.state === 'play' && r && r.need) { if (room.online().length && room.online().every(x => room.got(x.id).length === r.need.length)) r.finish(); }
-      else if (room.state === 'play' && r && !r.right.length && room.online().length && room.online().every(x => r.out.has(x.id))) r.finish();
+      else if (room.state === 'play' && r && !r.lyrics && room.answered()) r.finish();
       room.sync();
     }
   });
