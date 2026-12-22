@@ -233,6 +233,7 @@ function state(m) {
     if (Math.abs(au.currentTime - r.sing.cut) > 0.6) au.currentTime = r.sing.cut;
     au.volume = 1; play();
   }
+  if (r && m.state === 'reveal' && (!old || old.state !== 'reveal')) note(r.reveal.id);
   if (r && m.state === 'reveal' && (!old || old.state !== 'reveal')) sync = r.reveal.clip && r.reveal.clip.at !== null ? { n: 0, t: 0, lead: 0.3, on: false } : null;
   if (!r) { au.pause(); au.dataset.u = ''; }
   render(); player();
@@ -245,6 +246,8 @@ function fog() {
   const x = passed();
   return [0.17 * Math.pow(1 - x, S.round.need ? 1 : 1.35), Math.max(0, 1 - x * 1.25)]; // « Sans aide » : le flou tient plus longtemps
 }
+const heard = () => { try { return JSON.parse(mem.get('heard') || '[]').slice(-600); } catch { return []; } };
+const note = id => { if (id) mem.set('heard', JSON.stringify([...heard().filter(x => x !== id), id])); };
 let lastK = 0;
 function paint() {
   const c = S && S.round && $('.fog'); if (!c) return;
@@ -435,7 +438,8 @@ app.addEventListener('click', async e => {
     case 'count': case 'seconds': return send({ t: 'set', [b.dataset.act]: +v });
     case 'mode': return send({ t: 'set', mode: v });
     case 'artist': { const a = found.list[v]; found = null; $('#q').value = ''; return send({ t: 'set', artist: { id: a.id, name: a.name } }); }
-    case 'start': case 'stop': return send({ t: b.dataset.act });
+    case 'start': return send({ t: 'start', heard: heard() });
+    case 'stop': return send({ t: 'stop' });
     case 'ans': if (myPick !== null) return; myPick = +v; send({ t: 'answer', v: S.round.options[v], ms: elapsed() }); b.classList.add('mine'); app.querySelectorAll('.ans button').forEach(x => { x.disabled = true; }); return;
     case 'malus': return send({ t: 'malus', to: v });
     case 'mute': muted = !muted; au.muted = muted; clipSay(muted || !au.ended ? 'mute' : 'unMute'); mem.set('muted', muted ? '1' : '0'); return render(true);

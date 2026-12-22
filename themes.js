@@ -54,7 +54,7 @@ const cleanTitle = s => String(s || '').replace(/\s*[([](feat|ft|avec|with)\b.*?
 const JUNK = /\b(live|remix|instrumental|acoustique|acoustic|sped up|slowed|karaoke|a cappella|acapella|skit|interlude|intro|outro|commentary|mixed|version \w+)\b/i;
 
 // raw : morceaux Deezer. years : numéro d'album -> année (null = pas de filtre).
-function buildPool(raw, { from, to, years, only, size = 90, perArtist = 9 } = {}) {
+function buildPool(raw, { from, to, years, only, size = 700, perArtist = 16, sure = 6, minRank = 420000 } = {}) {
   const best = new Map();
   for (const t of raw) {
     if (!t || !t.preview || !t.artist || !t.album || JUNK.test(t.title) || /\blive\b/i.test(t.album.title)) continue;
@@ -79,7 +79,28 @@ function buildPool(raw, { from, to, years, only, size = 90, perArtist = 9 } = {}
   }
   const count = {};
   return [...best.values()].sort((a, b) => b.rank - a.rank)
-    .filter(t => (count[t.artistId] = (count[t.artistId] || 0) + 1) <= perArtist).slice(0, size);
+    .filter(t => { const n = count[t.artistId] = (count[t.artistId] || 0) + 1; return n <= perArtist && (n <= sure || t.rank >= minRank); }).slice(0, size); // au-delà des plus gros titres de chacun, seulement s'ils sont assez écoutés
 }
 
-module.exports = { THEMES, buildPool, norm, YEAR_FIX };
+// Ordre de passage : jamais deux fois le même artiste de suite, tous les artistes ont leur chance,
+// les morceaux déjà entendus passent à la fin (les plus anciens d'abord).
+function drawOrder(pool, heard, random = Math.random) {
+  const when = new Map(heard.map((id, i) => [id, i]));
+  const order = tracks => {
+    const by = new Map(), out = [], last = [];
+    for (const t of tracks) by.set(t.artistId, [...(by.get(t.artistId) || []), t]);
+    while (by.size) {
+      const gap = Math.min(6, by.size - 1), away = [...by.keys()].filter(a => !last.slice(-gap || last.length + 1).includes(a) || !gap), from = away.length ? away : [...by.keys()];
+      let x = random() * from.reduce((n, a) => n + Math.sqrt(by.get(a).length), 0), who = from[from.length - 1];
+      for (const a of from) { x -= Math.sqrt(by.get(a).length); if (x < 0) { who = a; break; } }
+      const list = by.get(who); // un peu plus souvent les titres connus
+      out.push(list.splice(Math.min(Math.floor(random() * list.length), Math.floor(random() * list.length * 1.5)), 1)[0]);
+      last.push(who); if (!list.length) by.delete(who);
+    }
+    return out;
+  };
+  const old = pool.filter(t => when.has(t.id)).sort((a, b) => when.get(a.id) - when.get(b.id)), half = Math.ceil(old.length / 2);
+  return [...order(pool.filter(t => !when.has(t.id))), ...order(old.slice(0, half)), ...order(old.slice(half))];
+}
+
+module.exports = { THEMES, buildPool, drawOrder, norm, YEAR_FIX };

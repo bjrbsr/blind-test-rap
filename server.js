@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
-const { THEMES, buildPool, norm } = require('./themes.js');
+const { THEMES, buildPool, drawOrder, norm } = require('./themes.js');
 
 const PORT = process.env.PORT || 3000;
 const API = process.env.DEEZER_API || 'https://api.deezer.com';
@@ -70,9 +70,9 @@ async function getPool(theme, artist, progress = () => {}, urgent = true) {
   const parts = await Promise.all(list.map(id => load(id, urgent).catch(() => null).then(d => { progress(++done / list.length); return d; })));
   const ok = parts.filter(Boolean);
   const opts = { from: theme.from, to: theme.to, years: Object.assign({}, ...ok.map(d => d.years)) };
-  if (theme.albums) Object.assign(opts, { perArtist: 5, size: 130 });
+  if (theme.albums) Object.assign(opts, { perArtist: 9, size: 400 });
   else opts.only = list;
-  if (artist) Object.assign(opts, { perArtist: 60, size: 60 });
+  if (artist) Object.assign(opts, { perArtist: 100, size: 100, sure: 100 });
   return buildPool(ok.flatMap(d => d.tracks), opts);
 }
 // Au démarrage, on prépare les thèmes en tâche de fond pour que les parties se lancent vite.
@@ -390,7 +390,7 @@ class Room {
           mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id),
         cover: r.lyrics ? null : r.track.cover, shots: r.shots || null, // images floues pendant la musique
         need: r.need, got: r.need ? this.got(p.id) : null,
-        reveal: this.state === 'reveal' ? { answer: r.q.answer, skipped: !!r.skipped, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
+        reveal: this.state === 'reveal' ? { id: r.track.id, answer: r.q.answer, skipped: !!r.skipped, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
     };
   }
@@ -452,6 +452,11 @@ class Room {
   got(id) { return [...(this.round.found.get(id) || [])]; }
   sync() { this.touched = Date.now(); for (const p of this.players) this.send(p, this.view(p)); }
 
+  // Morceaux déjà entendus, gardés sur l'appareil de celui qui lance.
+  hear(ids) {
+    if (Array.isArray(ids)) { const mine = new Set(this.recent); this.recent = [...ids.filter(x => Number.isInteger(x) && !mine.has(x)), ...this.recent].slice(-600); }
+    return this;
+  }
   async start() {
     if (this.state !== 'lobby' && this.state !== 'end') return;
     const theme = THEMES.find(t => t.id === this.settings.theme);
@@ -472,8 +477,7 @@ class Room {
       return this.sync();
     }
     // Tirage au hasard, en évitant les morceaux des dernières parties du salon.
-    const fresh = pool.filter(t => !this.recent.includes(t.id));
-    const bag = [...shuffle(fresh), ...shuffle(pool.filter(t => this.recent.includes(t.id)))];
+    const bag = drawOrder(pool, this.recent, () => rnd(1e9) / 1e9);
     this.total = Math.min(this.settings.count, pool.length); this.n = 0;
     let misses = 0;
     const lyrics = ['paroles', 'ecrire'].includes(this.settings.game), language = theme.custom ? '' : theme.id === 'us' ? 'en' : 'fr';
@@ -505,7 +509,7 @@ class Room {
       if (!got) break;
       if (got.down) { this.message = 'Le service de paroles ne répond pas. Réessaie dans quelques minutes.'; break; }
       this.phrase = got.phrase; this.now = got.now; this.language = language;
-      this.recent = [...this.recent, got.track.id].slice(-120);
+      this.recent = [...this.recent, got.track.id].slice(-600);
       this.n++;
       this.total = Math.min(this.total, this.n + bag.length);
       ahead = this.n < this.total ? next() : null;
@@ -629,7 +633,7 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
   res.end(fs.readFileSync(page, 'utf8').replace('__VERSION__', VERSION));
 });
-const wss = new WebSocketServer({ server, maxPayload: 4096 });
+const wss = new WebSocketServer({ server, maxPayload: 16384 });
 const themesOut = THEMES.map(({ id, name, sub, color, custom }) => ({ id, name, sub, color, custom: !!custom }));
 
 wss.on('connection', ws => {
@@ -669,7 +673,7 @@ wss.on('connection', ws => {
     if (m.t === 'answer') room.answer(me, m);
     else if (m.t === 'malus') room.malus(me, m.to);
     else if (m.t === 'set' && boss) room.set(m);
-    else if (m.t === 'start' && boss) room.start().catch(e => { console.error(e); room.stop(); });
+    else if (m.t === 'start' && boss) room.hear(m.heard).start().catch(e => { console.error(e); room.stop(); });
     else if (m.t === 'stop' && boss) room.stop();
     else if (m.t === 'next' && boss && room.state === 'reveal') room.round.skip();
     else if (m.t === 'next' && boss && room.round && room.round.finish && ['prepare', 'play', 'sing', 'check'].includes(room.state)) { room.round.skipped = true; room.round.finish(); }
