@@ -342,6 +342,7 @@ class Room {
           voters: r.write ? [] : this.voters().map(x => x.id), votes: r.votes.size, voted: r.votes.has(p.id), ok: r.ok, sent: r.texts.has(p.id), count: r.texts.size,
           results: this.state === 'reveal' && r.write ? [...r.texts].map(([id, x]) => ({ id, points: x.points, share: Math.round(x.share * 100) })) : null,
           mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id),
+        cover: r.lyrics ? null : r.track.cover, // affichée floue pendant la musique
         need: r.need, got: r.need ? this.got(p.id) : null,
         reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
