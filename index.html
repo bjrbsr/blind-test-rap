@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Blind test rap</title>
 <meta name="description" content="Blind test à plusieurs : chacun sur son téléphone, le plus rapide gagne et donne un malus.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23060709'/%3E%3Cpath d='M7 21v-6M13 25V9M19 22V6M25 19v-6' stroke='%23e0ae4a' stroke-width='4'/%3E%3C/svg%3E">
@@ -101,6 +101,11 @@ form.ans{grid-template-columns:1fr 170px}.ask .act{display:flex;justify-content:
 .hasclip.lyr .mid{--w:min(100vw - 436px,(100dvh - 300px)*1.7778)}
 }
 @media(orientation:landscape) and (max-height:480px) and (max-width:899px){.hasclip{grid-template:"s c" auto "b c" 1fr/1fr auto}.hasclip .acts,.hasclip .strip{display:none}.hasclip .mid{--w:min(66vw,(100dvh - 32px)*1.7778);width:var(--w);align-content:start}.hasclip .clip{order:-1;margin:0}.hasclip .hd{order:-2}.hasclip .ttl{font-size:30px}.hasclip .who b{font-size:22px}}
+.skip{border-color:var(--or);color:var(--or2)}
+/* clavier du téléphone ouvert : l'image reste visible au-dessus du champ */
+.kb main{position:fixed;left:0;right:0;top:var(--vt);height:var(--vv);min-height:0;padding:8px 20px;overflow:hidden}
+.kb .side,.kb .acts,.kb .lead p{display:none}.kb .game{grid-template:"c" 1fr "b" auto/1fr;gap:8px}.kb .mid,.kb .mid.t{align-content:center;gap:6px;--w:min(100vw,(var(--vv) - 190px)*1.7778)}.kb .g:not(.hasclip) .mid{--w:max(90px,var(--vv) - 230px)}.kb .song{display:none}
+.kb .game .ask{position:static;margin:0;padding:0;gap:8px}.kb .ask h2{font-size:18px}.kb .lead{grid-template-columns:auto 1fr;align-items:center}.kb .need li{padding:1px 9px;font-size:13px}.kb form.ans{grid-template-columns:1fr auto;gap:8px}.kb form.ans button{min-height:48px;padding:4px 14px}.kb .time b{font-size:26px}.kb .ask .act{display:none}.kb .gap{font-size:22px;line-height:1.1}.kb .words{font-size:22px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -115,6 +120,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const mem = { get(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) } catch { return null } }, set(k, v, s) { try { (s ? sessionStorage : localStorage).setItem(k, v) } catch {} }, del(k) { try { sessionStorage.removeItem(k) } catch {} } };
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 let ws, S = null, themes = [], err = '', found = null, myPick = null, t0 = 0, endAt = 0, screen = '', blocked = false, retry = 0, times = {}, clips = false, canWrite = false, replay = 0;
+const VERSION = '__VERSION__';
 let muted = mem.get('muted') === '1';
 const invited = /^#[A-Za-z]{4}$/.test(location.hash) ? location.hash.slice(1).toUpperCase() : '';
 
@@ -131,6 +137,7 @@ const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 
 function got(m) {
   if (m.t === 'hello') {
+    if (VERSION[0] !== '_' && m.version !== VERSION && mem.get('fresh') !== m.version) { mem.set('fresh', m.version, true); return location.reload(); } // le site a changé : on recharge
     themes = m.themes; times = m.times; clips = m.clips; canWrite = m.write;
     const key = mem.get('key'), code = mem.get('room');
     if (key && code) send({ t: 'join', code, key, quiet: true }); else if (!S) render();
@@ -176,6 +183,16 @@ function player() {
   setTimeout(() => { if (S && S.round && S.round.n === r.n && S.state === 'reveal' && sync && !sync.on) load(true, now() + 1); }, 2500); // si le téléphone a refusé, on relance normalement
 }
 addEventListener('resize', () => player());
+let tall = 0, wide = 0;
+function keyboard() {
+  const v = window.visualViewport, h = document.documentElement; if (!v) return;
+  if (innerWidth !== wide) { wide = innerWidth; tall = 0; }
+  tall = Math.max(tall, v.height);
+  const on = innerWidth < 900 && v.height < tall * 0.78 && document.activeElement && document.activeElement.id === 'gapin';
+  h.style.setProperty('--vv', v.height + 'px'); h.style.setProperty('--vt', v.offsetTop + 'px'); h.classList.toggle('kb', !!on);
+}
+if (window.visualViewport) for (const e of ['resize', 'scroll']) visualViewport.addEventListener(e, keyboard);
+document.addEventListener('focusin', keyboard); document.addEventListener('focusout', () => setTimeout(keyboard, 60));
 function handOver() {
   if (!S || S.state !== 'reveal' || !au.ended || iOS || handed === S.round.n) return;
   const n = handed = S.round.n;
@@ -310,7 +327,7 @@ function lobby() {
     ${clips ? opt('Clip à la réponse', btn('clip', '1', 'Oui', s.clip) + btn('clip', '0', 'Non', !s.clip)) : ''}</section></div>
   <div class="go"><p><strong>${esc(what)}</strong><br><span class="dim">${tell}</span></p><button type="button" class="main" data-act="start" ${ready ? '' : 'disabled'}>${ready ? 'Lancer la partie' : 'Choisis un artiste'}</button></div>`;
 }
-const frame = (cls, mid, ask) => `<div class="game ${cls}"><div class="side"><strong>${S.round.n} sur ${S.round.total}</strong><div class="strip">${strip()}</div></div><div class="acts"><button type="button" class="small" data-act="mute">${muted ? 'Son coupé' : 'Son'}</button>${S.host === S.you ? '<button type="button" class="small" data-act="stop">Arrêter</button>' : ''}</div>${mid}<div class="ask">${ask}</div></div>`;
+const frame = (cls, mid, ask) => `<div class="game ${cls}"><div class="side"><strong>${S.round.n} sur ${S.round.total}</strong><div class="strip">${strip()}</div></div><div class="acts"><button type="button" class="small" data-act="mute">${muted ? 'Son coupé' : 'Son'}</button>${S.host === S.you ? '<button type="button" class="small" data-act="stop">Arrêter</button><button type="button" class="small skip" data-act="next">Passer</button>' : ''}</div>${mid}<div class="ask">${ask}</div></div>`;
 const lead = (h, p = '') => `<div class="lead"><h2>${h}</h2>${p}</div>`;
 const soundOn = () => blocked ? '<button type="button" class="main" data-act="sound">Appuie pour lancer le son</button>' : '';
 function game() {
@@ -324,7 +341,7 @@ function game() {
     + (r.options ? `<div class="ans four">${r.options.map((o, i) => `<button type="button" data-act="ans" data-v="${i}" class="${myPick === i ? (r.locked ? 'bad' : 'mine') : ''}" ${r.locked || myPick !== null ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>`
     : field(r.need ? (r.need.includes('artiste') ? 'Titre ou artiste' : 'Titre') + (r.need.includes('album') ? ', ou album' : '') : 'Ta réponse')));
   const mine = v.winner === S.you, others = S.players.filter(p => p.id !== S.you && p.on), pick = mine && v.picking;
-  const said = r.sing && r.sing.write ? wrote(r.sing, v, mine) : r.sing ? (r.sing.ok ? `${mine ? 'Bien chanté ! +1 point pour toi' : esc(nameOf(r.sing.by)) + ' a bon, +1 point'}.` : `${r.sing.by === S.you ? 'Raté pour cette fois' : 'Pas de point pour ' + esc(nameOf(r.sing.by))}.`) : v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.';
+  const said = v.skipped && !v.winner ? 'Musique passée.' : r.sing && r.sing.write ? wrote(r.sing, v, mine) : r.sing ? (r.sing.ok ? `${mine ? 'Bien chanté ! +1 point pour toi' : esc(nameOf(r.sing.by)) + ' a bon, +1 point'}.` : `${r.sing.by === S.you ? 'Raté pour cette fois' : 'Pas de point pour ' + esc(nameOf(r.sing.by))}.`) : v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.';
   const malus = pick ? 'À qui tu donnes +1 malus ?' : v.malusTo && !(r.sing && r.sing.write) ? `+1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking ? 'Le malus arrive...' : '';
   const names = heads(v.title, v.artist, `<p class="dim">${esc(v.album)}${v.year ? ', ' + v.year : ''}</p>`);
   const mid = v.clip ? `${names.replace('<div class="who">', `<div class="clip"></div><div class="who">`)}` : cover(v.cover, 'Pochette de ' + v.album) + names;
@@ -358,7 +375,7 @@ function singing(r, boss) {
     + (g.write && st === 'check' ? typed(g.mine) : '')
     + `<div class="act" ${g.write && st === 'sing' ? 'style="flex:none"' : ''}>${canHear ? '<button type="button" data-act="again">Réécouter l\'intro</button>' : ''}${st === 'sing' && me ? '<button type="button" class="main" data-act="done">J\'ai fini</button>' : ''}
     ${st === 'check' && judge && !g.voted ? '<div class="pick"><button type="button" data-act="vote" data-v="1">C\'est bon</button><button type="button" class="no" data-act="vote" data-v="0">Raté</button></div>' : ''}
-    ${boss ? '<button type="button" class="small" data-act="next">Passer ce morceau</button>' : ''}</div>`);
+    </div>`);
 }
 function end() {
   const r = ranking(), top = r[0], tie = r.filter(p => p.wins === top.wins).length > 1, boss = S.host === S.you;
@@ -382,7 +399,7 @@ function render(force) {
   app.innerHTML = !S ? home() : S.state === 'lobby' ? lobby() : S.state === 'loading' ? `<div class="load"><h1 style="font-size:clamp(34px,6vw,64px)">On prépare les musiques</h1><div class="bar"><b style="width:${S.progress * 100}%"></b></div></div>` : S.state === 'end' ? end() : game();
   if (key === screen) app.querySelectorAll('input').forEach(i => { if (keep[i.id] !== undefined) i.value = keep[i.id]; if (i.id === focus) i.focus(); });
   else { scrollTo(0, 0); const g = $('#gapin'); if (g) g.focus({ preventScroll: true }); }
-  screen = key; fit(); paint(); player();
+  screen = key; keyboard(); fit(); paint(); player();
 }
 function tick() {
   requestAnimationFrame(tick);

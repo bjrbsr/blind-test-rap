@@ -390,7 +390,7 @@ class Room {
           mine: ['check', 'reveal'].includes(this.state) && r.texts.has(p.id) ? r.texts.get(p.id).words : null } : null, locked: r.out.has(p.id),
         cover: r.lyrics ? null : r.track.cover, shots: r.shots || null, // images floues pendant la musique
         need: r.need, got: r.need ? this.got(p.id) : null,
-        reveal: this.state === 'reveal' ? { answer: r.q.answer, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
+        reveal: this.state === 'reveal' ? { answer: r.q.answer, skipped: !!r.skipped, title: r.track.title, artist: r.track.names.join(', '), album: r.track.album, year: r.track.year, cover: r.track.cover, link: r.track.link, winner: r.winner, ms: r.winMs, clip: this.settings.clip ? r.clip || null : null, malusTo: r.malusTo, picking: !!r.picking && !r.malusTo } : null,
       } : null,
     };
   }
@@ -523,11 +523,11 @@ class Room {
       r.q = { ask: bonus ? 'Bonus album !' : single ? 'Quel est le titre ?' : 'Titre et artiste ?', answer: track.title };
     } else r.q = makeQuestion(track, pool, this.settings.mode, single);
     this.state = 'prepare'; this.sync();
-    await wait(T.prepare);
+    await Promise.race([wait(T.prepare), new Promise(done => { r.finish = done; })]);
     if (!alive()) return;
     r.startedAt = Date.now(); r.endsAt = r.startedAt + this.settings.seconds * 1000 / SPEED;
     this.state = 'play';
-    await new Promise(done => { r.finish = done; r.timer = setTimeout(done, r.endsAt - Date.now()); this.sync(); });
+    if (!r.skipped) await new Promise(done => { r.finish = done; r.timer = setTimeout(done, r.endsAt - Date.now()); this.sync(); });
     clearTimeout(r.timer);
     if (!alive()) return;
     if (r.right.length) {
@@ -543,7 +543,7 @@ class Room {
     r.picking = !!r.winner && this.online().some(p => p.id !== r.winner);
     const picked = new Promise(ok => { r.picked = ok; });
     const skipped = new Promise(ok => { r.skip = ok; });
-    const show = this.settings.clip && r.clip ? T.clip : r.lyrics ? 12000 : T.reveal;
+    const show = r.skipped ? 5000 : this.settings.clip && r.clip ? T.clip : r.lyrics ? 12000 : T.reveal;
     this.sync();
     await Promise.race([skipped, r.picking ? Promise.race([Promise.all([picked, wait(show)]), wait(T.pick)]) : wait(show)]);
     r.picking = false;
@@ -612,12 +612,13 @@ class Room {
 
 /* ---------- Page et connexions ---------- */
 const page = path.join(__dirname, 'index.html');
+const VERSION = require('crypto').createHash('sha1').update(fs.readFileSync(page)).digest('hex').slice(0, 10);
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (url === '/ping') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
   if (url !== '/' && url !== '/index.html') { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
-  fs.createReadStream(page).pipe(res);
+  res.end(fs.readFileSync(page, 'utf8').replace('__VERSION__', VERSION));
 });
 const wss = new WebSocketServer({ server, maxPayload: 4096 });
 const themesOut = THEMES.map(({ id, name, sub, color, custom }) => ({ id, name, sub, color, custom: !!custom }));
@@ -629,7 +630,7 @@ wss.on('connection', ws => {
   ws.on('error', () => {});
   const refill = setInterval(() => { budget = Math.min(40, budget + 10); }, 1000);
   const say = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
-  say({ t: 'hello', themes: themesOut, times: TIMES, clips: !!YT, write: !!GROQ });
+  say({ t: 'hello', version: VERSION, themes: themesOut, times: TIMES, clips: !!YT, write: !!GROQ });
   ws.on('message', async raw => {
     if (--budget < 0) return;
     let m; try { m = JSON.parse(raw); } catch { return; }
@@ -662,7 +663,7 @@ wss.on('connection', ws => {
     else if (m.t === 'start' && boss) room.start().catch(e => { console.error(e); room.stop(); });
     else if (m.t === 'stop' && boss) room.stop();
     else if (m.t === 'next' && boss && room.state === 'reveal') room.round.skip();
-    else if (m.t === 'next' && boss && room.round && room.round.lyrics) { room.round.skipped = true; room.round.finish(); }
+    else if (m.t === 'next' && boss && room.round && room.round.finish && ['prepare', 'play', 'sing', 'check'].includes(room.state)) { room.round.skipped = true; room.round.finish(); }
     else if (m.t === 'done' && room.state === 'sing' && room.round.singer === me.id) room.round.finish();
     else if (m.t === 'vote') room.vote(me, m.v);
     else if (m.t === 'write') room.write(me, m.v);
