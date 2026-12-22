@@ -81,7 +81,7 @@ label{font-weight:700;display:grid;gap:6px}
 .mid.t{justify-items:stretch}.mid.t .cov{justify-self:center}.net .cov .blur{animation:clair .7s ease-out}
 .who .time b{font-size:38px;color:var(--txt)}.wide .mid{--w:min(100vw - 40px,38dvh)}.lead{display:grid;gap:8px}
 .hasclip .mid{--w:100vw}
-.clip{width:var(--w);margin-inline:calc((100% - var(--w))/2);aspect-ratio:16/9;overflow:hidden;background:#101217;display:grid;place-items:center;font-size:calc(var(--w)*.26);font-weight:900;font-stretch:125%;line-height:1;color:var(--or)}.clip iframe{display:block;width:100%;height:100%;min-height:200px;border:0}
+.clip{width:var(--w);margin-inline:calc((100% - var(--w))/2);aspect-ratio:16/9;overflow:hidden;background:#101217;display:grid;place-items:center;font-size:calc(var(--w)*.26);font-weight:900;font-stretch:125%;line-height:1;color:var(--or)}#pl{position:absolute;left:-9999px;top:0;width:480px;height:270px}#pl iframe{display:block;width:100%;height:100%;border:0;border-radius:6px;background:#000}
 @media(max-width:899px){.hasclip.g .mid{--w:min(100vw,58dvh)}.game .ask{position:sticky;bottom:0;margin:0 -20px -24px;padding:10px 20px 20px;background:var(--bg);z-index:1}}
 @media(max-width:899px) and (max-height:760px){.mid{--w:min(100vw - 40px,39dvh);gap:10px}.wide .mid{--w:27dvh}.ttl{font-size:54px}.who b{font-size:34px}.lyr .ppl li{padding:4px 0}.who{gap:5px}.game{gap:8px 16px}.ans button{min-height:54px}}
 @media(min-width:900px){
@@ -106,6 +106,7 @@ form.ans{grid-template-columns:1fr 170px}.ask .act{display:flex;justify-content:
 </head>
 <body>
 <main id="app"><h1>Blind test rap</h1><p>Connexion au serveur...</p></main>
+<div id="pl"></div>
 <audio id="au" preload="auto" playsinline></audio>
 <script>
 'use strict';
@@ -154,9 +155,27 @@ function unlock() { if (au.src) return; au.src = SILENCE; au.play().catch(() => 
 document.addEventListener('pointerdown', unlock, { once: true });
 function play() { blocked = false; au.muted = muted; au.play().catch(e => { if (e.name === 'NotAllowedError') { blocked = true; render(true); } }); }
 // Fin de l'extrait pendant la réponse : il baisse doucement, puis le son du clip prend la suite.
-const clipSay = f => { const i = $('.clip iframe'); if (i) i.contentWindow.postMessage(JSON.stringify({ event: 'command', func: f, args: [] }), 'https://www.youtube-nocookie.com'); };
+const clipSay = f => { const i = $('#pl iframe'); if (i) i.contentWindow.postMessage(JSON.stringify({ event: 'command', func: f, args: [] }), 'https://www.youtube-nocookie.com'); };
 const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // là, ça mettrait le clip en pause
 let handed = 0;
+/* Un seul lecteur, gardé d'un écran à l'autre. Pendant la question il est chargé à l'arrêt, hors de l'écran ;
+   à la réponse il vient à sa place, entièrement visible, et démarre aussitôt. */
+function player() {
+  const pl = $('#pl'), r = S && S.round, clip = r && r.reveal && r.reveal.clip, next = !clip && r && !r.reveal && r.shots, id = clip ? clip.id : next ? next.id : '';
+  const key = id && r.n + id;
+  if (!id) { if (pl.dataset.key) { pl.innerHTML = ''; pl.dataset.key = ''; } pl.style.left = '-9999px'; return; }
+  const load = (auto, at) => { pl.dataset.key = key; pl.dataset.on = auto ? '1' : ''; pl.innerHTML = `<iframe title="Clip" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(id)}?enablejsapi=1&autoplay=${auto ? 1 : 0}&mute=1&playsinline=1&rel=0${r.sing ? '&cc_load_policy=1&cc_lang_pref=fr' : ''}&start=${Math.max(0, Math.floor(at))}"></iframe>`; };
+  const now = () => clip.at + (r.sing ? Math.max(r.sing.cut, au.currentTime) : au.currentTime);
+  if (!clip) { pl.style.left = '-9999px'; if (pl.dataset.key !== key) load(false, next.at + r.seconds); return; }
+  const box = $('.clip'); if (!box) return;
+  const b = box.getBoundingClientRect();
+  Object.assign(pl.style, { left: b.left + scrollX + 'px', top: b.top + scrollY + 'px', width: b.width + 'px', height: b.height + 'px' });
+  if (pl.dataset.key !== key) return load(true, now() + 1);
+  if (pl.dataset.on) return;
+  pl.dataset.on = '1'; clipDo('mute', []); clipDo('seekTo', [now() + 0.4, true]); clipDo('playVideo', []);
+  setTimeout(() => { if (S && S.round && S.round.n === r.n && S.state === 'reveal' && sync && !sync.on) load(true, now() + 1); }, 2500); // si le téléphone a refusé, on relance normalement
+}
+addEventListener('resize', () => player());
 function handOver() {
   if (!S || S.state !== 'reveal' || !au.ended || iOS || handed === S.round.n) return;
   const n = handed = S.round.n;
@@ -168,9 +187,9 @@ au.addEventListener('playing', () => { if (S && S.state === 'play' && !t0) t0 = 
 
 // Le clip suit la musique : on le place au même moment de la chanson, puis on corrige s'il a dérivé.
 let sync = null;
-const clipDo = (f, args) => { const i = $('.clip iframe'); if (i) i.contentWindow.postMessage(JSON.stringify({ event: 'command', func: f, args }), 'https://www.youtube-nocookie.com'); };
+const clipDo = (f, args) => { const i = $('#pl iframe'); if (i) i.contentWindow.postMessage(JSON.stringify({ event: 'command', func: f, args }), 'https://www.youtube-nocookie.com'); };
 addEventListener('message', e => {
-  const i = $('.clip iframe'); if (!i || e.source !== i.contentWindow || !sync || !S || S.state !== 'reveal') return;
+  const i = $('#pl iframe'); if (!i || e.source !== i.contentWindow || !sync || !S || S.state !== 'reveal') return;
   let d; try { d = JSON.parse(e.data).info; } catch { return; }
   if (!d) return;
   if (d.playerState !== undefined) sync.on = d.playerState === 1;
@@ -179,11 +198,11 @@ addEventListener('message', e => {
   sync.off = off;
   if (Math.abs(off) > 0.3 && now - sync.t > 1500) { sync.t = now; sync.n++; if (sync.n > 1) sync.lead = Math.max(0, Math.min(1.5, sync.lead - off)); clipDo('seekTo', [want + sync.lead, true]); }
 });
-setInterval(() => { const i = $('.clip iframe'); if (i && sync) i.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), 'https://www.youtube-nocookie.com'); }, 700);
+setInterval(() => { const i = $('#pl iframe'); if (i && sync) i.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), 'https://www.youtube-nocookie.com'); }, 700);
 function state(m) {
   const old = S; S = m;
   const r = m.round, was = old && old.round, fresh = r && (!was || was.n !== r.n || old.state === 'end' || old.state === 'loading');
-  if (r && r.cover && (!old || !old.round || old.round.cover !== r.cover)) { new Image().src = r.cover; if (r.shots) for (const n of SHOTS) new Image().src = shot(r.shots, n); } // prêtes avant le début de la musique
+  if (r && r.cover && (!old || !old.round || old.round.cover !== r.cover)) { new Image().src = r.cover; if (r.shots) for (const n of SHOTS) new Image().src = shot(r.shots.id, n); } // prêtes avant le début de la musique
   if (fresh) { handed = 0; myPick = null; t0 = 0; blocked = false; }
   if (r && r.preview && au.dataset.u !== r.preview) { au.pause(); au.dataset.u = r.preview; au.src = r.preview; au.volume = 1; au.load(); }
   if (m.state === 'sing' || m.state === 'check') endAt = performance.now() + r.left;
@@ -199,7 +218,7 @@ function state(m) {
   }
   if (r && m.state === 'reveal' && (!old || old.state !== 'reveal')) sync = r.reveal.clip && r.reveal.clip.at !== null ? { n: 0, t: 0, lead: 0.3, on: false } : null;
   if (!r) { au.pause(); au.dataset.u = ''; }
-  render();
+  render(); player();
   if (m.state === 'reveal') handOver();
 }
 
@@ -214,14 +233,26 @@ function paint() {
   const c = S && S.round && $('.fog'); if (!c) return;
   const [k, g] = fog(), x = passed(), im = c.querySelectorAll('.shots img'); lastK = k;
   c.style.setProperty('--k', k.toFixed(4)); c.style.setProperty('--g', g.toFixed(2));
-  im.forEach((e, i) => { // les images du clip se succèdent en glissant
-    const z = Math.max(-1, Math.min(1.4, x * im.length - i));
-    e.style.opacity = i ? Math.max(0, Math.min(1, z / 0.35)) : 1;
-    e.style.transform = `translateX(${((i % 2 ? 1 : -1) * z * 2.4).toFixed(2)}%) scale(${(1.13 + 0.05 * z).toFixed(4)})`;
-  });
+  if (!im.length) return;
+  const t = x * S.round.span / 1000, all = S.round.span / 1000, n = plan(t, all), q = n.q; // plan en cours et avancement dans ce plan
+  im.forEach(e => { e.style.visibility = +e.dataset.n === n.img ? '' : 'hidden'; });
+  const e = c.querySelector(`.shots img[data-n="${n.img}"]`); if (!e) return;
+  const z = n.zoom + n.push * q, room = (z - 1) * 50 / z; // on ne sort jamais du cadre
+  const px = Math.max(-1, Math.min(1, n.x + n.dx * q + 0.05 * Math.sin(t * 5.1))), py = Math.max(-1, Math.min(1, n.y + n.dy * q + 0.05 * Math.sin(t * 4.3 + 1)));
+  e.style.transform = `scale(${z.toFixed(4)}) translate(${(px * room).toFixed(2)}%,${(py * room).toFixed(2)}%)`;
 }
 const SHOTS = [3, 2, 1], shot = (id, n) => `https://i.ytimg.com/vi/${id}/hq${n}.jpg`;
-const shots = r => `<div class="clip fog"><div class="blur shots" style="background-image:url(${esc(r.cover)})">${SHOTS.map(n => `<img alt="" src="${esc(shot(r.shots, n))}" onerror="this.remove()">`).join('')}</div></div>`;
+// Montage façon clip : un plan toutes les 1 à 2 secondes, cadré et animé différemment. Le même sur tous les écrans.
+const CUTS = [1.5, 1.1, 1.9, 1.2, 1.6, 1.0, 1.8];
+function plan(t, all) {
+  let k = 0, from = 0;
+  while (t >= from + CUTS[k % 7] && from + CUTS[k % 7] < all - 2.2) { from += CUTS[k % 7]; k++; } // le dernier plan dure plus longtemps
+  const long = from + CUTS[k % 7] >= all - 2.2 ? all - from : CUTS[k % 7], seed = S.round.shots.id.charCodeAt(k % 11) + k * 37 + S.round.n * 13;
+  const h = i => { const v = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+  const late = from / all, wide = late > 0.72; // vers la fin, plans larges pour qu'on puisse reconnaître
+  return { q: Math.min(1, (t - from) / long), img: SHOTS[(k + S.round.n) % 3], zoom: wide ? 1.12 : 1.45 + 0.3 * h(1), push: (wide ? 0.08 : 0.22) * (h(2) > 0 ? 1 : wide ? 1 : -1), x: h(3) * 0.8, y: h(4) * 0.6, dx: h(5) > 0 ? 0.7 : -0.7, dy: h(6) * 0.4 };
+}
+const shots = r => `<div class="clip fog"><div class="blur shots" style="background-image:url(${esc(r.cover)})">${SHOTS.map(n => `<img alt="" data-n="${n}" src="${esc(shot(r.shots.id, n))}" onerror="this.remove()">`).join('')}</div></div>`;
 const cover = (src, alt = '', cls = '') => `<div class="cov ${cls}">${src ? `<div class="blur"><img alt="${esc(alt)}" src="${esc(src)}"></div>` : ''}</div>`;
 const time = hide => `<div class="time ${hide ? 'hide' : ''}"><i></i><b></b></div>`;
 const heads = (title, artist, more = '') => `<h1 class="ttl">${esc(title)}</h1><div class="who"><b>${esc(artist)}</b>${more}</div>`;
@@ -235,7 +266,7 @@ function fit() {
     if (f <= 22) e.style.overflowWrap = '';
   }
 }
-addEventListener('resize', fit); if (document.fonts) document.fonts.ready.then(fit);
+addEventListener('resize', fit); if (document.fonts) document.fonts.ready.then(() => { fit(); player(); });
 
 const btn = (act, v, txt, on, more = '') => `<button type="button" data-act="${act}" data-v="${esc(v)}" class="small ${on ? 'on' : ''}" aria-pressed="${!!on}" ${more}>${txt}</button>`;
 const pl = (n, w) => `${n} ${w}${n > 1 && w !== 'malus' ? 's' : ''}`;
@@ -296,7 +327,7 @@ function game() {
   const said = r.sing && r.sing.write ? wrote(r.sing, v, mine) : r.sing ? (r.sing.ok ? `${mine ? 'Bien chanté ! +1 point pour toi' : esc(nameOf(r.sing.by)) + ' a bon, +1 point'}.` : `${r.sing.by === S.you ? 'Raté pour cette fois' : 'Pas de point pour ' + esc(nameOf(r.sing.by))}.`) : v.winner ? `${r.need ? (mine ? 'Premier ! +1 point pour toi' : esc(nameOf(v.winner)) + ' est premier, +1 point') + ',' : mine ? 'Tu gagnes le point' : esc(nameOf(v.winner)) + ' gagne le point'} en ${(v.ms / 1000).toFixed(1).replace('.', ',')} s.` : r.need ? 'Personne n\'a tout trouvé.' : 'Personne n\'a trouvé.';
   const malus = pick ? 'À qui tu donnes +1 malus ?' : v.malusTo && !(r.sing && r.sing.write) ? `+1 malus pour ${v.malusTo === S.you ? 'toi' : esc(nameOf(v.malusTo))}.` : v.picking ? 'Le malus arrive...' : '';
   const names = heads(v.title, v.artist, `<p class="dim">${esc(v.album)}${v.year ? ', ' + v.year : ''}</p>`);
-  const mid = v.clip ? `${names.replace('<div class="who">', `<div class="clip"><iframe title="Clip de ${esc(v.title).replace(/\$/g, '')}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/${esc(v.clip.id)}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&rel=0${r.sing ? '&cc_load_policy=1&cc_lang_pref=fr' : ''}&start=${v.clip.at === null ? 35 : Math.max(0, Math.floor(v.clip.at + (r.sing ? r.sing.cut : au.currentTime) + 1))}"></iframe></div><div class="who">`)}` : cover(v.cover, 'Pochette de ' + v.album) + names;
+  const mid = v.clip ? `${names.replace('<div class="who">', `<div class="clip"></div><div class="who">`)}` : cover(v.cover, 'Pochette de ' + v.album) + names;
   return frame((v.clip ? 'hasclip' : 'wide') + (r.sing ? ' lyr' : ''), `<div class="mid t ${v.clip || r.sing ? '' : 'net'}" style="--k0:${lastK.toFixed(3)}">${mid}</div>`,
     `<div class="lead"><p role="status"><strong>${said}</strong>${malus ? '<br>' + malus : ''}</p>${r.sing && r.sing.write ? typed(r.sing.mine) : ''}${r.need ? `<ul class="need">${chips()}</ul>` : ''}</div>
     ${r.sing && r.sing.write ? `<ul class="ppl">${[...r.sing.results].sort((a, b) => b.points - a.points || b.share - a.share).map(x => `<li>${esc(nameOf(x.id))}<em>${x.share} %, +${x.points}</em></li>`).join('')}</ul>` : ''}
@@ -343,7 +374,7 @@ function render(force) {
   if (S && S.state === 'reveal' && screen === 'reveal' + S.round.n) { // ne pas recharger le clip en cours
     const t = document.createElement('div'); t.innerHTML = game();
     for (const q of ['.side', '.acts', '.ask']) app.querySelector(q).replaceWith(t.querySelector(q));
-    return;
+    player(); return;
   }
   const keep = {}, focus = document.activeElement && document.activeElement.id;
   app.querySelectorAll('input').forEach(i => { keep[i.id] = i.value; });
@@ -351,7 +382,7 @@ function render(force) {
   app.innerHTML = !S ? home() : S.state === 'lobby' ? lobby() : S.state === 'loading' ? `<div class="load"><h1 style="font-size:clamp(34px,6vw,64px)">On prépare les musiques</h1><div class="bar"><b style="width:${S.progress * 100}%"></b></div></div>` : S.state === 'end' ? end() : game();
   if (key === screen) app.querySelectorAll('input').forEach(i => { if (keep[i.id] !== undefined) i.value = keep[i.id]; if (i.id === focus) i.focus(); });
   else { scrollTo(0, 0); const g = $('#gapin'); if (g) g.focus({ preventScroll: true }); }
-  screen = key; fit(); paint();
+  screen = key; fit(); paint(); player();
 }
 function tick() {
   requestAnimationFrame(tick);

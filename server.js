@@ -513,7 +513,7 @@ class Room {
     const expert = this.settings.game === 'expert';
     const ready = clip ? await Promise.race([clip, wait(9000)]) : null; // le clip sert dès la question : on l'attend un peu
     if (!alive()) return;
-    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, clip: ready || null, shots: ready ? ready.id : null };
+    const r = this.round = { track, preview, out: new Set(), right: [], winner: null, malusTo: null, clip: ready || null, shots: ready ? { id: ready.id, at: ready.at } : null };
     if (clip && !ready) clip.then(c => { if (c && !r.clip) r.clip = c; });
     if (expert) {
       const alb = norm(track.album), len = alb.length;
